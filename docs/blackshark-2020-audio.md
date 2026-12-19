@@ -11,7 +11,7 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Link saved audio profiles (including output EQ) to games and programs using the existing foreground application switcher. Real-headset application switching still needs a listening test.
 - [x] Save and select local audio profiles.
 - [x] Rename profiles and import/export them through Studio (these actions were confirmed in the current Synapse 4 profile menu).
-- [ ] Optional finer-grained per-game output EQ override: Synapse can override just the current playback EQ for a foreground game. Studio currently links a complete audio profile, including microphone settings and enhancements.
+- [x] Independent per-game output EQ override, with built-in choices or a saved custom curve. Live foreground switching remains to be verified on the physical headset.
 
 ## Enhancement
 
@@ -30,7 +30,7 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Microphone voice clarity with strength control.
 - [x] Microphone noise suppression with strength control (adaptive spectral filtering).
 
-The physical mute button remains operational on the headset. During hardware testing it did not produce a readable HID or Windows microphone status change. Studio identifies that limitation. Live sidetone readback is also unverified, so Studio shows the last requested value.
+The physical mute button remains operational on the headset. During hardware testing it did not produce a readable HID or Windows microphone status change. Live sidetone readback is also unverified, so Studio shows the last requested value.
 
 A second direct review of Synapse 4 (RazerAppEngine 4.0.896) with the connected 2020 receiver verified all four relevant tabs and the profile actions menu. The Mic tab exposes microphone gain, voice gate, test, normalization, voice clarity, noise suppression, EQ and sidetone. There is no separate software microphone mute switch or physical-button status indicator for this model in that interface. Neither item is a missing Synapse 4 feature. The older Synapse 3 master guide describes microphone muting under volume control; the current model-specific interface takes precedence for parity.
 
@@ -97,6 +97,14 @@ Rename changes the saved profile's name without reapplying audio, losing its act
 Export uses the file picker to save a JSON document with `format: "openrazer-audio-profile"`, `version: 1`, the device protocol, profile name and audio settings. Only the saved levels, requested sidetone, independent EQs and enhancements are included. App paths and default/active markers are machine-specific and stay local. An export uses the saved profile values, so Windows levels changed outside Studio are captured in the profile when leaving it. The format is OpenRazer's own, independent of Razer's proprietary format. Imported documents must match the format, version and device protocol. The Studio file reader is bounded to 64 KiB, and the daemon validates every setting, including levels, EQ directions and bands, enhancement names and strengths, and sidetone. Import adds an inactive profile, using a numbered suffix for duplicate names within the 32-character name limit and enforcing the existing ten-profile limit. Applying it remains a separate explicit action, with the same endpoint and plugin preflight checks as an ordinary profile. A legacy profile must first be applied to populate its audio settings before exporting it.
 
 The Studio file picker handles the selected paths locally, and the daemon RPCs carry the settings document only. Export writes a temporary sibling before atomically replacing the selected file. Invalid documents, a full store or failed disk replacement leave the existing profiles intact. The rename and import/export paths are tested with the emulated receiver and isolated files, including actual RPC transport, conflicting names, invalid content, persistence failure and reload. The application-link migration and bounded file reader/writer also have Studio unit tests.
+
+### Foreground playback EQ overrides
+
+The Sound tab now has independent app EQ rules. Choose an executable by name, from the running apps menu or using the file picker, and select Flat, Game, Movie, Music or Custom. Custom copies the currently applied output EQ bands. A separate switch enables these foreground rules. Normal full-profile rules remain available on the Profiles tab. The two mechanisms can coexist: a full profile may change its own settings, and the foreground EQ still overrides just the playback curve until its app loses focus.
+
+The managed playback include keeps the regular profile EQ as its base and records the temporary override separately in validated metadata. The generated filters use exactly one playback EQ and recompute boost headroom while retaining the existing playback enhancements. The microphone include, endpoint gain, sidetone, and saved profile values never participate in the temporary override. Editing or switching a base profile underneath an active rule changes the saved base that will return when the rule ends. Export uses only base settings. Studio watches the foreground at one-second intervals, renews a five-second daemon lease while a rule applies, and explicitly clears it when the application loses focus, Studio is in front, or the feature is disabled. The daemon's maintenance poll clears expired leases even if Studio exits. Normal daemon shutdown, receiver removal and initialization also restore the base; initialization removes a stale override left by an interrupted daemon. Clearing the validated managed file works even if the APO endpoint is detached. User-edited or unrecognized configurations are preserved and can require manual repair, as with ordinary EQ Apply.
+
+Emulator, scratch APO and Studio tests cover foreground rule selection and renewal, leaving apps, switching full profiles without losing the override, live base edits, independent microphone and enhancements, effective filter/headroom calculation, expiry, restoration and externally modified file rejection. The microphone mute status notice was removed from Studio for the 2020 receiver, matching the inspected Synapse 4 interface.
 
 References:
 

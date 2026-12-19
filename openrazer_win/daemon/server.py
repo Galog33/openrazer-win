@@ -94,7 +94,7 @@ DEVICE_METHODS = {
     'get_audio', 'get_microphone_muted', 'set_microphone_volume', 'set_playback_volume', 'set_sidetone', 'set_sidetone_level',
     'set_host_equalizer',
     'set_host_enhancement',
-    'get_microphone_test', 'set_microphone_test',
+    'get_microphone_test', 'set_microphone_test', 'set_playback_eq_override',
     'set_equalizer', 'set_equalizer_preset', 'set_equalizer_bands',
     'set_do_not_disturb', 'set_dongle_led',
     'set_microphone_noise_cancelling', 'set_power_saving', 'get_trace',
@@ -318,6 +318,10 @@ class DaemonService:
 
     def poll_hotplug(self, force_bluetooth: bool = False) -> None:
         before = self.manager.devices
+        for device in before:
+            expire = getattr(device, 'expire_playback_eq', None)
+            if expire is not None:
+                expire()
         known = {device.serial for device in before}
         self.manager.scan(force_bluetooth=force_bluetooth)
         current = self.manager.devices
@@ -661,9 +665,9 @@ class DaemonService:
             # The DPI the mouse has now: a report that only repeats it, as
             # after a wake, is no button press.
             self.osd.dpi_read(device.serial, result)
-        if method in ('get_microphone_test', 'set_microphone_test'):
-            # Test progress and temporary recordings never participate in
-            # the persistent hardware profile, even when frequently polled.
+        if method in ('get_microphone_test', 'set_microphone_test', 'set_playback_eq_override'):
+            # Temporary microphone tests and game EQ leases are independent
+            # of the persistent profile and are frequently renewed.
             return result
         self.persistence.save()
         if not _audio_profile_applies(device):

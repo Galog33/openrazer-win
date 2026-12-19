@@ -120,10 +120,22 @@ class FakeHostEqualizer:
     def __init__(self):
         self.settings = {direction: equalizer_apo.default_settings() for direction in equalizer_apo.PRESETS}
         self.enhancements = {direction: equalizer_apo.default_enhancements(direction) for direction in equalizer_apo.ENHANCEMENTS}
+        self.playback_override = None
 
     def status(self, direction):
-        return dict(self.settings[direction], status="ready", dynamics_ready=True, noise_ready=True,
-                    enhancements=self.enhancements[direction])
+        state = dict(self.settings[direction], status="ready", dynamics_ready=True, noise_ready=True,
+                     enhancements=self.enhancements[direction])
+        if direction == "playback" and self.playback_override is not None:
+            state["playback_override"] = dict(self.playback_override)
+        return state
+
+    def apply_playback_override(self, settings):
+        self.playback_override = equalizer_apo.validate("playback", settings)
+
+    def clear_playback_override(self):
+        changed = self.playback_override is not None
+        self.playback_override = None
+        return changed
 
     def apply(self, direction, settings):
         self.settings[direction] = equalizer_apo.validate(direction, settings)

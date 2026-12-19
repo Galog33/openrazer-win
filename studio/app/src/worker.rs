@@ -166,6 +166,7 @@ pub enum Command {
     LoadDevice(String),
     ReadAudio(String),
     AudioProfileCall { serial: String, method: String, argument: Value, revision: u64 },
+    PlaybackEqOverride { serial: String, settings: Option<Value>, sampled_at: Instant },
     ReadMicrophoneTest(String),
     ClearMicrophoneTest(String),
     Call { serial: String, method: String, args: Vec<Value>, zone: Option<String>, then: Then },
@@ -231,7 +232,7 @@ pub fn spawn(shared: Shared, repaint: impl Fn() + Send + 'static) -> Sender<Comm
     std::thread::Builder::new()
         .name("daemon".into())
         .spawn(move || {
-            Worker { shared, client: None, battery_at: HashMap::new(), batteries: crate::batterylog::BatteryLog::load(), slow_at: None, repaint: Box::new(repaint) }.run(rx)
+            Worker { shared, client: None, battery_at: HashMap::new(), batteries: crate::batterylog::BatteryLog::load(), slow_at: None, eq_errors: HashMap::new(), repaint: Box::new(repaint) }.run(rx)
         })
         .expect("the worker thread starts");
     tx
@@ -244,6 +245,7 @@ struct Worker {
     /// The last real battery reading of each device.
     batteries: crate::batterylog::BatteryLog,
     slow_at: Option<Instant>,
+    eq_errors: HashMap<String, String>,
     repaint: Box<dyn Fn() + Send>,
 }
 
@@ -814,6 +816,33 @@ impl Worker {
                     .map_or(0, |detail| detail.audio_profile_revision);
                 if current == revision {
                     self.handle(Command::Call { serial, method, args: vec![argument], zone: None, then: Then::Audio });
+                }
+            }
+            Command::PlaybackEqOverride { serial, settings, sampled_at } => {
+                // A slow worker can accumulate foreground observations. Never
+                // renew an override using an already stale observation.
+                if sampled_at.elapsed() > Duration::from_secs(3) {
+                    return;
+                }
+                if !self.caps(&serial).is_some_and(|caps| caps["audio"]["playback_eq_by_app"] == true) {
+                    return;
+                }
+                match self.with(|c| c.device(&serial, "set_playback_eq_override", vec![json!(settings)], None)) {
+                    Ok(changed) => {
+                        self.eq_errors.remove(&serial);
+                        if changed == true {
+                            self.read_audio(&serial);
+                        }
+                    }
+                    Err(error) => {
+                        // One notification per persistent error, not one per
+                        // heartbeat while APO is missing or unavailable.
+                        let message = error.to_string();
+                        if self.eq_errors.get(&serial) != Some(&message) {
+                            self.eq_errors.insert(serial, message.clone());
+                            self.toast(message, true);
+                        }
+                    }
                 }
             }
             Command::ReadMicrophoneTest(serial) => self.read_microphone_test(&serial),

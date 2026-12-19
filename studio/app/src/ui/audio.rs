@@ -1,9 +1,10 @@
-//! A headset's sound: the settings it keeps itself, and where its mute button stands.
+//! A headset's sound settings and the Windows audio processing it supports.
 //!
 //! Hardware settings live in the headset. Windows endpoint controls are
 //! shown separately for devices that expose them.
 
 use super::app::App;
+use crate::settings::GameEqRule;
 use crate::worker::{Command, Detail, Device, Snapshot, Then};
 use openrazer_studio_core::theme::{self, icon, ACCENT};
 use openrazer_studio_core::widgets::{self, Button};
@@ -11,7 +12,7 @@ use openrazer_studio_core::t;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-/// How often to look at the mute button while its state is on screen.
+/// How often to refresh the audio state while it is on screen.
 const MIC_POLL: Duration = Duration::from_secs(3);
 
 fn preset_label(preset: &str) -> &'static str {
@@ -182,6 +183,9 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
             if column == 0 {
                 playback(app, ui, device, &audio);
                 host_equalizer(app, ui, device, &caps, &audio, "playback");
+                if caps["audio"]["playback_eq_by_app"] == true {
+                    game_equalizer(app, ui, device, &caps, &audio);
+                }
             } else {
                 microphone(app, ui, device, &audio, &caps);
                 microphone_test(app, ui, device, &audio, &caps);
@@ -203,6 +207,115 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
             equalizer(app, ui, device, &caps);
         }
     });
+}
+
+/// A preset uses the same canonical bands as the normal output EQ. Custom
+/// captures the currently applied base curve, not an unsaved slider draft.
+fn game_eq_bands(presets: &Value, state: &Value, preset: &str) -> Option<Vec<i64>> {
+    let source = if preset == "custom" {
+        if state["status"] != "ready" { return None; }
+        &state["bands"]
+    } else {
+        &presets[preset]
+    };
+    let bands: Vec<i64> = source.as_array()?.iter().map(Value::as_i64).collect::<Option<_>>()?;
+    (bands.len() == 10 && bands.iter().all(|gain| (-12..=12).contains(gain))).then_some(bands)
+}
+
+fn game_eq_label(preset: &str) -> &'static str {
+    if preset == "default" { t("Flat") } else { preset_label(preset) }
+}
+
+fn game_eq_picker(ui: &mut egui::Ui, id: impl std::hash::Hash, preset: &str, presets: &Value, state: &Value) -> Option<String> {
+    let mut selected = None;
+    widgets::select(ui, id, game_eq_label(preset), 126.0, |ui| {
+        for choice in ["default", "game", "movie", "music", "custom"] {
+            if game_eq_bands(presets, state, choice).is_some()
+                && widgets::option(ui, choice == preset, game_eq_label(choice)).clicked() {
+                selected = Some(choice.to_string());
+            }
+        }
+    });
+    selected
+}
+
+fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value) {
+    let serial = &device.serial;
+    let presets = &caps["audio"]["host_equalizer"]["presets"]["playback"];
+    let state = &audio["host_equalizer"]["playback"];
+    let mut changed = false;
+    widgets::group(ui, t("Output EQ by app"), |g| {
+        changed |= g.switch(t("Switch equalizer by app"), t("Use a separate output EQ while a linked game or app is in front. Your regular curve returns when you leave it."), &mut app.settings.playback_eq_auto_switch);
+        if let Some(preset) = state["playback_override"]["preset"].as_str() {
+            g.custom(|ui| ui.label(widgets::dim(openrazer_studio_core::tf("Active app EQ: {}", &[&game_eq_label(preset)]))));
+        }
+        if state["status"] != "ready" {
+            g.intro(t("Attach Equalizer APO to the headset output before app EQ switching can take effect."));
+        }
+        let rules: Vec<_> = app.settings.game_eq_rules.iter().filter(|rule| rule.serial == *serial).cloned().collect();
+        for rule in rules {
+            g.custom(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(&rule.exe);
+                    if let Some(preset) = game_eq_picker(ui, ("game-eq-rule", serial, &rule.exe), &rule.preset, presets, state) {
+                        if let Some(bands) = game_eq_bands(presets, state, &preset) {
+                            if let Some(saved) = app.settings.game_eq_rules.iter_mut().find(|saved| saved.serial == *serial && saved.exe == rule.exe) {
+                                saved.preset = preset;
+                                saved.bands = bands;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if ui.add(Button::ghost(t("Unlink")).icon(icon::CLOSE).small()).clicked() {
+                        app.settings.game_eq_rules.retain(|saved| saved.serial != *serial || saved.exe != rule.exe);
+                        changed = true;
+                    }
+                });
+            });
+        }
+        g.intro(t("Custom saves the currently applied output EQ bands for that app."));
+        g.custom(|ui| {
+            ui.horizontal(|ui| {
+                widgets::text_field(ui, &mut app.device_ui.eq_app_name, "game.exe", (ui.available_width() - 112.0).max(80.0));
+                if ui.add(Button::secondary(t("Browse")).icon(icon::FOLDER).width(100.0)).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter(t("Programs"), &["exe"]).set_title(t("Which app should switch the output EQ?")).pick_file() {
+                        app.device_ui.eq_app_name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                widgets::select(ui, ("game-eq-running-apps", serial), t("Apps open now"), 148.0, |ui| {
+                    for exe in openrazer_studio_core::process::windowed_apps() {
+                        if !exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) && widgets::option(ui, false, &exe).clicked() {
+                            app.device_ui.eq_app_name = exe;
+                        }
+                    }
+                });
+                if app.device_ui.eq_app_preset.is_empty() {
+                    app.device_ui.eq_app_preset = "game".into();
+                }
+                let selected = &app.device_ui.eq_app_preset;
+                if let Some(preset) = game_eq_picker(ui, ("new-game-eq", serial), selected, presets, state) {
+                    app.device_ui.eq_app_preset = preset;
+                }
+                let exe = app.device_ui.eq_app_name.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
+                let preset = &app.device_ui.eq_app_preset;
+                let bands = game_eq_bands(presets, state, preset);
+                let valid = exe.ends_with(".exe") && exe.len() > 4 && !exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) && bands.is_some();
+                if ui.add(Button::primary(t("Add")).icon(icon::ADD).small().enabled(valid)).clicked() {
+                    if let Some(bands) = bands {
+                        app.settings.game_eq_rules.retain(|rule| rule.serial != *serial || !rule.exe.eq_ignore_ascii_case(&exe));
+                        app.settings.game_eq_rules.push(GameEqRule { exe, serial: serial.clone(), preset: preset.clone(), bands });
+                        app.device_ui.eq_app_name.clear();
+                        changed = true;
+                    }
+                }
+            });
+        });
+    });
+    if changed {
+        app.save_settings();
+    }
 }
 
 fn microphone_test(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {
@@ -447,9 +560,6 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                 }
             });
         }
-        if caps["audio"]["microphone_mute_readback"] == false {
-            g.intro(t("The physical microphone mute button's status is unavailable in Studio."));
-        }
         if caps["audio"]["microphone_volume"] == true && audio["microphone_volume"].is_number() {
             g.field(t("Microphone input level"), t("Adjusts the headset's hardware microphone gain through Windows."), |ui| {
                 if widgets::slider_field(ui, ("microphone-volume", &serial), &mut edit.audio.microphone_volume, 0.0..=100.0, 1.0, 0, "%", 72.0) {
@@ -649,5 +759,21 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui, device: &Device, detail: &Detail,
                 widgets::badge(ui, t("On"), ACCENT);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod game_eq_tests {
+    use super::*;
+
+    #[test]
+    fn custom_rule_copies_applied_base_bands_instead_of_effective_override() {
+        let presets = json!({"game": [-2,-1,0,0,1,1,2,2,1,0]});
+        let state = json!({"status": "ready", "bands": [3,0,1,0,0,0,0,0,0,0],
+                           "playback_override": {"bands": [-2,-1,0,0,1,1,2,2,1,0]}});
+        assert_eq!(game_eq_bands(&presets, &state, "custom"), Some(vec![3,0,1,0,0,0,0,0,0,0]));
+        assert_eq!(game_eq_bands(&presets, &state, "game"), Some(vec![-2,-1,0,0,1,1,2,2,1,0]));
+        assert!(game_eq_bands(&presets, &json!({"status":"attach", "bands":[0,0,0,0,0,0,0,0,0,0]}), "custom").is_none());
+        assert!(game_eq_bands(&presets, &state, "unknown").is_none());
     }
 }

@@ -224,3 +224,65 @@ def test_profile_preflight_refuses_missing_noise_plugin(apo):
         adapter.prepare_profile("microphone", requested)
     assert main.read_bytes() == original
     assert list(main.parent.iterdir()) == [main]
+
+
+def test_playback_override_preserves_base_curve_effects_and_microphone(apo):
+    adapter, main, original = apo
+    adapter.apply("playback", setting("playback", "music"))
+    adapter.apply("microphone", setting("microphone", "broadcast"))
+    adapter.apply_enhancement("playback", "bass_boost", {"enabled": True, "strength": 50})
+    output = main.with_name("openrazer-blackshark-2020-playback.txt")
+    microphone = main.with_name("openrazer-blackshark-2020-microphone.txt")
+    base = adapter.profile_state("playback")
+    before = output.read_bytes()
+    mic = microphone.read_bytes()
+    game = setting("playback", "game")
+    adapter.apply_playback_override(game)
+    assert adapter.profile_state("playback") == base
+    assert adapter.status("playback")["playback_override"] == game
+    content = output.read_bytes()
+    assert content.count(b"GraphicEQ:") == 1
+    assert b"GraphicEQ: 31 -2; 63 -1" in content
+    # The effective +2dB EQ plus the existing 4.5dB bass shelf.
+    assert b"Preamp: -6.5 dB" in content
+    assert b"Filter: ON LS Fc 100 Hz Gain 4.5 dB" in content
+    assert microphone.read_bytes() == mic
+    assert main.read_bytes().endswith(original[3:])
+    assert adapter.clear_playback_override()
+    assert not adapter.clear_playback_override()
+    assert output.read_bytes() == before
+    assert adapter.profile_state("playback") == base
+
+
+def test_override_survives_base_edit_and_profile_apply_then_restores_latest(apo):
+    adapter, main, _ = apo
+    adapter.apply("playback", setting("playback", "music"))
+    game = setting("playback", "game")
+    adapter.apply_playback_override(game)
+    adapter.apply("playback", setting("playback", "movie"))
+    assert adapter.profile_state("playback")["preset"] == "movie"
+    assert adapter.status("playback")["playback_override"] == game
+    base = dict(setting("playback", "custom"), enhancements={"voice_clarity": {"enabled": True, "strength": 70}})
+    adapter.apply_profile("playback", base)
+    assert adapter.status("playback")["playback_override"] == game
+    assert adapter.profile_state("playback")["preset"] == "custom"
+    assert adapter.profile_state("playback")["enhancements"]["voice_clarity"]["strength"] == 70
+    # Cleanup must not rely on Windows still advertising the endpoint.
+    adapter.attached = lambda *_: False
+    assert adapter.clear_playback_override()
+    adapter.attached = lambda *_: True
+    assert "playback_override" not in adapter.status("playback")
+    output = main.with_name("openrazer-blackshark-2020-playback.txt")
+    assert b"GraphicEQ: 31 0; 63 0" in output.read_bytes()
+    assert b"Gain 3.5 dB" in output.read_bytes()
+
+
+def test_override_clear_refuses_modified_managed_file(apo):
+    adapter, main, _ = apo
+    adapter.apply_playback_override(setting("playback", "game"))
+    output = main.with_name("openrazer-blackshark-2020-playback.txt")
+    edited = output.read_bytes() + b"# user changed this file\n"
+    output.write_bytes(edited)
+    with pytest.raises(HidError, match="modified externally"):
+        adapter.clear_playback_override()
+    assert output.read_bytes() == edited

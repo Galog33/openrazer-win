@@ -1,6 +1,7 @@
 """Battery, power saving and sidetone on the original BlackShark V2 Pro receiver."""
 from __future__ import annotations
 
+import logging
 import time
 from typing import Callable, Optional, TypeVar
 
@@ -15,6 +16,10 @@ from .microphone_test import MAX_SECONDS, RETAIN_SECONDS
 # Both battery RPCs read the same status report. Cache it briefly so the UI
 # does not issue duplicate USB transactions for level and charging.
 CACHE_SECONDS = 5.0
+# The foreground watcher renews this lease every second. If Studio exits or
+# loses the daemon, the ordinary hotplug poll restores the base curve.
+PLAYBACK_EQ_LEASE_SECONDS = 5.0
+logger = logging.getLogger(__name__)
 Status = TypeVar("Status")
 AUDIO_PROFILE_WRITES = (
     "set_playback_volume", "set_microphone_volume", "set_sidetone", "set_sidetone_level",
@@ -73,6 +78,8 @@ class BlackShark2020Device(BlackSharkDevice):
         self.microphone_test = microphone_test
         self._battery: Optional[protocol.BatteryStatus] = None
         self._battery_at = 0.0
+        self._playback_override: Optional[dict] = None
+        self._override_deadline: Optional[float] = None
 
     @property
     def serial(self) -> str:
@@ -101,14 +108,12 @@ class BlackShark2020Device(BlackSharkDevice):
                                "sidetone_readback": False,
                                "microphone_volume": self.microphone is not None,
                                "playback_volume": self.playback is not None,
-                               # Physical button toggles did not change Windows mute,
-                               # gain or any of the receiver's three HID collections.
-                               "microphone_mute_readback": False,
                                "equalizer_presets": [],
                                "equalizer_frequencies": [],
                                "dongle_led_modes": []})
             if self.host_equalizer is not None:
                 caps["audio"]["host_equalizer"] = equalizer_apo.capabilities()
+                caps["audio"]["playback_eq_by_app"] = True
                 caps["audio"]["host_enhancements"] = equalizer_apo.ENHANCEMENTS
             if self.microphone_test is not None:
                 caps["audio"]["microphone_test"] = {"max_seconds": MAX_SECONDS, "retain_seconds": RETAIN_SECONDS}
@@ -168,7 +173,64 @@ class BlackShark2020Device(BlackSharkDevice):
             except HidError as error:
                 raise DeviceError(str(error)) from error
 
+    def set_playback_eq_override(self, settings: Optional[dict]) -> bool:
+        """Apply or renew a temporary playback EQ, independently of profiles."""
+        if self.host_equalizer is None:
+            raise NotSupported("The Windows equalizer is unavailable")
+        with self._lock:
+            try:
+                if settings is None:
+                    changed = self.host_equalizer.clear_playback_override()
+                    self._playback_override = None
+                    self._override_deadline = None
+                    return changed
+                desired = equalizer_apo.validate("playback", settings)
+                changed = desired != self._playback_override
+                if changed:
+                    try:
+                        self.host_equalizer.apply_playback_override(desired)
+                    except OSError:
+                        # A managed file may have been written before a second
+                        # filesystem operation failed. Treat that lease as
+                        # expired so maintenance can restore its base.
+                        self._playback_override = None
+                        self._override_deadline = time.monotonic()
+                        raise
+                    self._playback_override = desired
+                self._override_deadline = time.monotonic() + PLAYBACK_EQ_LEASE_SECONDS
+                return changed
+            except OSError as error:
+                raise DeviceError(str(error)) from error
+
+    def expire_playback_eq(self) -> None:
+        with self._lock:
+            if self._override_deadline is not None and time.monotonic() >= self._override_deadline:
+                try:
+                    self.set_playback_eq_override(None)
+                except DeviceError:
+                    logger.warning("Could not restore the headset's base playback EQ", exc_info=True)
+                    # Retry on the next maintenance poll, without extending an
+                    # expired lease or applying the stale EQ again.
+
+    def restore(self) -> None:
+        # After a daemon restart the validated managed file may hold an old
+        # foreground override. Restore its saved base without changing any
+        # hardware setting or replaying sidetone.
+        if self.host_equalizer is not None:
+            with self._lock:
+                try:
+                    self.set_playback_eq_override(None)
+                except DeviceError:
+                    self._override_deadline = time.monotonic()
+                    logger.warning("Could not restore the headset's base playback EQ at startup", exc_info=True)
+
     def close(self) -> None:
+        with self._lock:
+            if self._override_deadline is not None:
+                try:
+                    self.set_playback_eq_override(None)
+                except DeviceError:
+                    logger.warning("Could not restore the headset's base playback EQ on removal", exc_info=True)
         if self.microphone_test is not None:
             self.microphone_test.close()
         super().close()

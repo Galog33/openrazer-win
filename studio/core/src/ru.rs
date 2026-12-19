@@ -2,6 +2,13 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Output EQ by app", "Эквалайзер выхода по приложениям"),
+    ("Switch equalizer by app", "Переключать эквалайзер по приложениям"),
+    ("Use a separate output EQ while a linked game or app is in front. Your regular curve returns when you leave it.", "Используйте отдельный эквалайзер выхода, пока привязанная игра или программа на переднем плане. При выходе возвращается основная кривая."),
+    ("Active app EQ: {}", "Активный эквалайзер приложения: {}"),
+    ("Attach Equalizer APO to the headset output before app EQ switching can take effect.", "Подключите Equalizer APO к выходу гарнитуры, чтобы переключение эквалайзера по приложениям работало."),
+    ("Custom saves the currently applied output EQ bands for that app.", "Пользовательская настройка сохраняет применённые сейчас полосы эквалайзера выхода для этой программы."),
+    ("Which app should switch the output EQ?", "Какая программа должна переключать эквалайзер выхода?"),
     ("Profile files", "Файлы профилей"),
     ("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created.", "Импортируйте сохранённый аудиопрофиль без его применения. Если имя занято, будет создана копия с номером."),
     ("Import profile", "Импортировать профиль"),
@@ -320,7 +327,6 @@ pub const RU: &[(&str, &str)] = &[
     ("Sound settings", "Настройки звука"),
     ("Volume mixer", "Микшер громкости"),
     ("Could not open Windows sound settings.", "Не удалось открыть настройки звука Windows."),
-    ("The physical microphone mute button's status is unavailable in Studio.", "Состояние физической кнопки отключения микрофона недоступно в Studio."),
     ("The microphone played back quietly in the headset, so you do not shout.", "Микрофон негромко звучит в гарнитуре, чтобы не приходилось кричать."),
     ("The headset cannot report its current setting. Controls show the last requested value or the initial default.", "Гарнитура не сообщает текущую настройку. Показано последнее заданное значение или исходное значение по умолчанию."),
     ("Level", "Уровень"),

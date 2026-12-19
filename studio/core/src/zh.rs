@@ -2,6 +2,13 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Output EQ by app", "按应用切换输出均衡器"),
+    ("Switch equalizer by app", "按应用切换均衡器"),
+    ("Use a separate output EQ while a linked game or app is in front. Your regular curve returns when you leave it.", "关联的游戏或应用位于前台时使用独立的输出均衡器。离开后恢复常用曲线。"),
+    ("Active app EQ: {}", "当前应用均衡器：{}"),
+    ("Attach Equalizer APO to the headset output before app EQ switching can take effect.", "先将 Equalizer APO 关联到耳机输出，才能按应用切换均衡器。"),
+    ("Custom saves the currently applied output EQ bands for that app.", "自定义会为该应用保存当前已应用的输出均衡器频段。"),
+    ("Which app should switch the output EQ?", "哪个应用应切换输出均衡器？"),
     ("Profile files", "配置文件"),
     ("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created.", "导入已保存的音频配置文件，暂不应用。如果名称已存在，将创建带编号的副本。"),
     ("Import profile", "导入配置文件"),
@@ -311,7 +318,6 @@ pub const ZH: &[(&str, &str)] = &[
     ("Sound settings", "声音设置"),
     ("Volume mixer", "音量混合器"),
     ("Could not open Windows sound settings.", "无法打开 Windows 声音设置。"),
-    ("The physical microphone mute button's status is unavailable in Studio.", "Studio 无法读取麦克风物理静音按钮的状态。"),
     ("The microphone played back quietly in the headset, so you do not shout.", "麦克风会以较低音量在耳机中回放，免得你说话太大声。"),
     ("The headset cannot report its current setting. Controls show the last requested value or the initial default.", "耳机无法报告当前设置。控件显示上次请求的数值或初始默认值。"),
     ("Level", "音量"),

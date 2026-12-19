@@ -79,6 +79,8 @@ pub struct DeviceUi {
     /// The profile an app is being chosen for.
     pub linking: Option<String>,
     pub app_name: String,
+    pub eq_app_name: String,
+    pub eq_app_preset: String,
     apps: Vec<String>,
     /// When the sound page last asked the headset how it stands.
     pub audio_read: Option<std::time::Instant>,

@@ -281,3 +281,79 @@ def test_audio_file_operations_through_rpc(rig):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_foreground_eq_lease_is_independent_of_audio_profiles(rig, monkeypatch):
+    from openrazer_win.core import blackshark_2020
+
+    service, device = rig
+    service.rpc_profile_create(SERIAL, "Music")
+    eq(service, "playback", "music")
+    eq(service, "microphone", "broadcast")
+    effect(service, "playback", "bass_boost", 60)
+    change(service, "set_microphone_volume", 61)
+    change(service, "set_playback_volume", 37)
+    change(service, "set_sidetone_level", 63)
+    before = device.audio_profile_snapshot()
+    saved = service.profiles.as_dict()
+    now = [100.0]
+    monkeypatch.setattr(blackshark_2020, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    game = {"enabled": True, "preset": "game", "bands": list(PRESETS["playback"]["game"])}
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [game]) is True
+    assert device.audio_profile_snapshot() == before
+    assert service.profiles.as_dict() == saved
+    assert service.rpc_profile_export(SERIAL, "Music")["audio"] == before
+    assert device.get_audio()["host_equalizer"]["playback"]["playback_override"] == game
+    # Repeat requests keep the lease without doing another file write.
+    writes = []
+    original = device.host_equalizer.apply_playback_override
+    def track(settings):
+        writes.append(settings)
+        original(settings)
+    monkeypatch.setattr(device.host_equalizer, "apply_playback_override", track)
+    now[0] += 4
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [game]) is False
+    assert writes == []
+    device.expire_playback_eq()
+    assert device.host_equalizer.playback_override == game
+    now[0] += blackshark_2020.PLAYBACK_EQ_LEASE_SECONDS + 1
+    device.expire_playback_eq()
+    assert device.host_equalizer.playback_override is None
+    assert device.audio_profile_snapshot() == before
+    assert service.profiles.as_dict() == saved
+
+
+def test_profile_changes_under_an_override_preserve_the_override(rig):
+    service, device = rig
+    service.rpc_profile_create(SERIAL, "Music")
+    eq(service, "playback", "music")
+    service.rpc_profile_create(SERIAL, "Second")
+    eq(service, "playback", "movie")
+    game = {"enabled": True, "preset": "game", "bands": list(PRESETS["playback"]["game"])}
+    service.rpc_call(SERIAL, "set_playback_eq_override", [game])
+    service.rpc_profile_load(SERIAL, "Music")
+    assert device.host_equalizer.playback_override == game
+    assert device.audio_profile_snapshot()["equalizers"]["playback"]["preset"] == "music"
+    eq(service, "playback", "movie")
+    assert device.host_equalizer.playback_override == game
+    assert service.profiles.get(SERIAL, "Music")["audio"]["equalizers"]["playback"]["preset"] == "movie"
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [None]) is True
+    assert device.host_equalizer.playback_override is None
+    assert device.audio_profile_snapshot()["equalizers"]["playback"]["preset"] == "movie"
+
+
+def test_override_replaced_and_cleared_on_restore_and_invalid_presets_refused(rig):
+    service, device = rig
+    game = {"enabled": True, "preset": "game", "bands": list(PRESETS["playback"]["game"])}
+    music = {"enabled": True, "preset": "music", "bands": list(PRESETS["playback"]["music"])}
+    service.rpc_call(SERIAL, "set_playback_eq_override", [game])
+    with pytest.raises(RpcError):
+        service.rpc_call(SERIAL, "set_playback_eq_override", [{"enabled": True, "preset": "game", "bands": [99] * 10}])
+    assert device.host_equalizer.playback_override == game
+    service.rpc_call(SERIAL, "set_playback_eq_override", [music])
+    assert device.host_equalizer.playback_override == music
+    device.restore()
+    assert device.host_equalizer.playback_override is None
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [music]) is True
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [None]) is True
+    assert service.rpc_call(SERIAL, "set_playback_eq_override", [None]) is False

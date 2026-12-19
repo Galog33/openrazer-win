@@ -34,7 +34,9 @@ def test_protocol_and_device_detection(rig):
     assert caps["audio"]["sidetone_readback"] is False
     assert caps["audio"]["playback_volume"] is True
     assert len(caps["audio"]["host_equalizer"]["frequencies"]) == 10
-    assert caps["audio"]["microphone_mute_readback"] is False
+    assert "microphone_mute_readback" not in caps["audio"]
+    assert "microphone_muted" not in device.get_audio()
+    assert caps["audio"]["playback_eq_by_app"] is True
     assert caps["idle_time_choices"] == [0, 900, 1800, 2700, 3600]
     assert protocol.battery_request() == bytes.fromhex("ff 0a 00 fd 04 12 f1 02 05").ljust(64, b"\x00")
     assert device.get_battery_level() == 50

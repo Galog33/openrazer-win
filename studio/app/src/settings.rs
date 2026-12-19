@@ -18,6 +18,22 @@ pub struct AppRule {
     pub profile: String,
 }
 
+/// A temporary output EQ for an executable. The ten bands are a snapshot
+/// when the rule is created, independent of the current full audio profile.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GameEqRule {
+    pub exe: String,
+    pub serial: String,
+    pub preset: String,
+    pub bands: Vec<i64>,
+}
+
+impl GameEqRule {
+    pub fn request(&self) -> Value {
+        serde_json::json!({"enabled": true, "preset": self.preset, "bands": self.bands})
+    }
+}
+
 /// A macro kept in the library, ready to put on any key.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct LibraryMacro {
@@ -41,6 +57,8 @@ pub struct Settings {
     pub key_layouts: BTreeMap<String, Variant>,
     pub auto_switch: bool,
     pub app_rules: Vec<AppRule>,
+    pub playback_eq_auto_switch: bool,
+    pub game_eq_rules: Vec<GameEqRule>,
     /// What each device goes back to when no app with a rule is in front.
     pub default_profiles: BTreeMap<String, String>,
     pub macros: Vec<LibraryMacro>,
@@ -85,6 +103,8 @@ impl Default for Settings {
             key_layouts: BTreeMap::new(),
             auto_switch: true,
             app_rules: Vec::new(),
+            playback_eq_auto_switch: true,
+            game_eq_rules: Vec::new(),
             default_profiles: BTreeMap::new(),
             macros: Vec::new(),
             lights_before: BTreeMap::new(),
@@ -156,6 +176,14 @@ impl Settings {
         self.recent_colours.retain(|c| *c != rgb);
         self.recent_colours.insert(0, rgb);
         self.recent_colours.truncate(8);
+    }
+
+    /// The independent playback EQ to use while this application is in front.
+    pub fn game_eq_for(&self, exe: &str, serial: &str) -> Option<&GameEqRule> {
+        if !self.playback_eq_auto_switch || exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) {
+            return None;
+        }
+        self.game_eq_rules.iter().find(|r| r.exe.eq_ignore_ascii_case(exe) && r.serial == serial)
     }
 
     /// The profile `serial` should show while `exe` is in front, if any.

@@ -73,6 +73,7 @@ FEATURES = (
     ('host_enhancements', lambda c: bool((c.get('audio') or {}).get('host_enhancements'))),
     ('microphone_test', lambda c: bool((c.get('audio') or {}).get('microphone_test'))),
     ('audio_profiles', lambda c: bool((c.get('audio') or {}).get('profiles'))),
+    ('playback_eq_by_app', lambda c: bool((c.get('audio') or {}).get('playback_eq_by_app'))),
     ('ear_colours', lambda c: c.get('zone_colours')),
     ('layers', lambda c: c.get('software_effects')),
 )

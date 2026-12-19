@@ -118,8 +118,11 @@ def render_config(guid: str, settings: dict, direction="playback") -> bytes:
                  for key, value in enhancements.items()}
     headroom = 0
     filters = []
-    if settings["enabled"]:
-        bands = settings["bands"]
+    # The profile's base curve stays in the same validated metadata. Only
+    # the effective playback curve contributes filters and boost headroom.
+    effective = settings.get("playback_override", settings)
+    if effective["enabled"]:
+        bands = effective["bands"]
         headroom += max(0, *bands)
         filters.append("GraphicEQ: " + "; ".join("{0} {1}".format(f, g) for f, g in zip(FREQUENCIES, bands)))
     bass = strengths.get("bass_boost", 0) * 9
@@ -176,6 +179,10 @@ def _read_managed(direction, content):
             if type(metadata["dynamics_version"]) is not int or metadata["dynamics_version"] != 2:
                 raise ValueError("unknown dynamics version")
             settings["dynamics_version"] = 2
+        if "playback_override" in metadata:
+            if direction != "playback":
+                raise ValueError("a game EQ must target playback")
+            settings["playback_override"] = validate("playback", metadata["playback_override"])
         if content != render_config(guid, settings, direction):
             raise ValueError("managed filters were edited")
         return guid, settings
@@ -366,6 +373,32 @@ class EqualizerApo:
         settings = validate(direction, settings)
         self._apply(direction, eq=settings)
 
+    def apply_playback_override(self, settings):
+        """Store the base curve and a temporary effective playback curve together."""
+        self._apply("playback", override=validate("playback", settings))
+
+    def clear_playback_override(self):
+        """Restore the base even when the receiver or APO attachment is absent."""
+        try:
+            _, managed = self._paths("playback")
+        except (FileNotFoundError, ImportError):
+            return False
+        try:
+            old = managed.read_bytes()
+        except FileNotFoundError:
+            return False
+        if not old.startswith(HEADER):
+            return False
+        # A regular saved EQ never needs a write on startup or shutdown.
+        if b'"playback_override"' not in old.split(b"\n", 2)[1]:
+            return False
+        guid, settings = _read_managed("playback", old)
+        if "playback_override" not in settings:
+            return False
+        settings.pop("playback_override")
+        _atomic_write(managed, render_config(guid, settings, "playback"), old)
+        return True
+
     def apply_enhancement(self, direction, name, setting):
         setting = validate_enhancement(direction, name, setting)
         if name == "noise_suppression" and setting["enabled"] and not self.noise_ready():
@@ -374,7 +407,7 @@ class EqualizerApo:
             raise HidError("Install the OpenRazer dynamics component first")
         self._apply(direction, enhancement=(name, setting))
 
-    def _apply(self, direction, eq=None, enhancement=None, complete=None):
+    def _apply(self, direction, eq=None, enhancement=None, complete=None, override=None):
         availability, location = self._location(direction)
         if availability != "ready":
             raise HidError("Install Equalizer APO and attach it to the headset endpoint first")
@@ -386,7 +419,12 @@ class EqualizerApo:
                 raise HidError("The managed equalizer filename is already in use")
             current = _read_managed(direction, old)[1] if old is not None else default_settings()
             if complete is not None:
-                current = complete
+                active_override = current.get("playback_override")
+                current = dict(complete)
+                if active_override is not None:
+                    current["playback_override"] = active_override
+            if override is not None:
+                current["playback_override"] = override
             if eq is not None:
                 current.update(eq)
             if enhancement is not None:
@@ -412,7 +450,9 @@ class EqualizerApo:
             # At the start of the configuration the default APO device and stage
             # scopes are intact. The include's scopes are restored by APO on return.
             included = self._included(original, managed)
-            _atomic_write(managed, render_config(guid, current, direction), old)
+            rendered = render_config(guid, current, direction)
+            if rendered != old:
+                _atomic_write(managed, rendered, old)
             if not included:
                 _atomic_write(main, prefix + include + body, original)
         except OSError as error:
