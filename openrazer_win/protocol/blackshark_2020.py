@@ -35,6 +35,9 @@ SIDETONE_DEFAULT = 50
 # Windows USBPcap captures of Synapse 4 changing the receiver's sidetone:
 # 0/Off=0xc0, 1=0xc1, 5=0xc3, 10=0xc5, 25=0xcc, 50=0xd7,
 # 75=0xe3, 90=0xea, 100=0xee. Synapse sends a single write without a GET.
+# In the older public startup capture in issue #1280, GET_FEATURE after the
+# write returned a stale reply to an earlier query. A targeted read-only
+# request for this register also returned stale data on the Windows receiver.
 _SIDETONE_WRITE = bytes.fromhex("ff 0a 00 ff 04 0e f1 05 01 04 00")
 # The read-only receiver firmware query and its version string appear in the
 # start-firmware-updater-only-dongle-firmware-version-1.00.13.pcapng capture

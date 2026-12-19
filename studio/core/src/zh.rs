@@ -247,6 +247,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Hear your own voice", "听到自己的声音"),
     ("Microphone input level", "麦克风输入音量"),
     ("Adjusts the headset's hardware microphone gain through Windows.", "通过 Windows 调整耳机麦克风的硬件增益。"),
+    ("The physical microphone mute button's status is unavailable in Studio.", "Studio 无法读取麦克风物理静音按钮的状态。"),
     ("The microphone played back quietly in the headset, so you do not shout.", "麦克风会以较低音量在耳机中回放，免得你说话太大声。"),
     ("The headset cannot report its current setting. Controls show the last requested value or the initial default.", "耳机无法报告当前设置。控件显示上次请求的数值或初始默认值。"),
     ("Level", "音量"),

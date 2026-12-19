@@ -120,6 +120,9 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                 }
             });
         }
+        if caps["audio"]["microphone_mute_readback"] == false {
+            g.intro(t("The physical microphone mute button's status is unavailable in Studio."));
+        }
         if caps["audio"]["microphone_volume"] == true && audio["microphone_volume"].is_number() {
             g.field(t("Microphone input level"), t("Adjusts the headset's hardware microphone gain through Windows."), |ui| {
                 if widgets::slider_field(ui, ("microphone-volume", &serial), &mut edit.audio.microphone_volume, 0.0..=100.0, 1.0, 0, "%", 72.0) {

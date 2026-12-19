@@ -47,6 +47,9 @@ class BlackShark2020Device(BlackSharkDevice):
                         audio={"sidetone_max": protocol.SIDETONE_MAX,
                                "sidetone_readback": False,
                                "microphone_volume": self.microphone is not None,
+                               # Physical button toggles did not change Windows mute,
+                               # gain or any of the receiver's three HID collections.
+                               "microphone_mute_readback": False,
                                "equalizer_presets": [],
                                "equalizer_frequencies": [],
                                "dongle_led_modes": []})
