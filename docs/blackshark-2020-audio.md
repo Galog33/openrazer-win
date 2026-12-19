@@ -22,7 +22,7 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Hardware microphone input gain (0–100), with live readback.
 - [x] Sidetone enable, disable and level (0–100), with Apply. Audible on/off behavior was confirmed on the physical headset.
 - [x] Voice gate with adjustable threshold (-60 to -20 dBFS).
-- [ ] Microphone test with user-initiated playback of the processed microphone signal.
+- [x] Microphone test with user-initiated recording, level display and playback of the processed microphone signal.
 - [x] Ten-band microphone equalizer (31 Hz–16 kHz, ±12 dB), with Default, Mic Boost, Broadcast, Conference and Custom presets and reset, via Equalizer APO.
 - [x] Microphone volume normalization with strength control.
 - [x] Microphone voice clarity with strength control.
@@ -70,11 +70,20 @@ Equalizer APO 1.4.2 Benchmark processed synthetic WAV files against random, non-
 
 The noise-suppression benchmark used a 48 kHz Windows text-to-speech recording mixed with synthetic fan hum, colored noise and white noise. At 50% the noise-only interval dropped by 4.09 dB; at 100% it dropped by 10.83 dB. The active-speech scale-invariant signal-to-distortion ratio improved from 10.63 dB to 13.03 dB and 14.68 dB respectively. The full-strength reference speech gain was -0.91 dB. With normalization also enabled the noise reduction remained 10.83 dB and the reference speech gain was +0.05 dB. Disabled processing and an unrelated GUID were transparent and added no delay. A separate noise-only benchmark loaded the installed fixed-name version 2 plugin and measured 12.91 dB attenuation. Unit tests cover reconstruction at sample rates from 8 to 384 kHz, increasing suppression strength, changing noise level, finite processing/reset and normalization interaction. No live microphone samples were recorded for these measurements; the temporary synthetic GUID scopes were removed afterward.
 
+### Microphone test
+
+Studio's Sound tab offers Record, Stop recording, Play recording, Stop playback and Clear. A recording starts only when explicitly requested and ends after at most ten seconds. The daemon captures mono 48 kHz PCM16 from the matching physical receiver's Windows capture endpoint in normal WASAPI shared mode, so the installed Windows audio processing and current microphone gain are included. Recording progress and peak level are displayed. On playback the same sample is duplicated to stereo at a fixed -6 dB test level through that receiver's playback endpoint, with no system volume change. Recording and playback are mutually exclusive.
+
+The sample is bounded to 960,000 bytes of mono PCM in daemon memory. Test RPCs carry control requests and progress metadata only, never audio samples, and do not persist or update a profile. Clear, device removal, daemon shutdown or leaving the Studio test panel discards the temporary recording. An independently expiring three-second foreground lease cancels and discards a running operation if the panel stops polling. The finished clip expires automatically two minutes after recording or playback finishes. No files are created for recordings.
+
+The real BlackShark endpoint accepted both 48 kHz mono capture and stereo playback formats with 4,800-frame buffers. A preflight checked that capture had zero pending frames before Start and queued eight silent render frames without starting the stream. Emulator tests cover user-initiated operations, concurrent operation rejection, cancellation, lease renewal/expiry, maximum duration, clip expiration, error cleanup and stereo conversion. Mock WASAPI tests verify packet release, silent capture packets, discontinuity handling, render priming, buffer padding/drain and cancellation before opening an endpoint. Actual user voice recording and listening are pending explicit user initiation.
+
 References:
 
 - [Razer BlackShark V2 Pro (2020) master guide](https://dl.razerzone.com/master-guides/RazerSynapse3/BLACKSHARKV2PRO-00001320-en.pdf)
 - [Microsoft Windows audio processing object architecture](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/audio-processing-object-architecture)
 - [Microsoft endpoint volume controls](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-volume-controls)
+- [Microsoft WASAPI stream initialization](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize), [capturing a stream](https://learn.microsoft.com/en-us/windows/win32/coreaudio/capturing-a-stream) and [rendering a stream](https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream)
 - [Microsoft Windows sound settings URIs](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app#sound)
 - [Equalizer APO documentation](https://sourceforge.net/p/equalizerapo/wiki/Documentation/)
 - [Equalizer APO configuration reference](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/)

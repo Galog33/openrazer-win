@@ -2,6 +2,17 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Microphone test", "麦克风测试"),
+    ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "录制一段音频并以较低测试音量试听。音频仅保存在内存中，两分钟后自动清除。"),
+    ("Stopping…", "正在停止…"),
+    ("Recording", "录制中"),
+    ("Playing recording", "正在播放录音"),
+    ("Recording ready", "录音已就绪"),
+    ("No recording yet.", "尚无录音。"),
+    ("Microphone level", "麦克风电平"),
+    ("Recording peak", "录音峰值"),
+    ("Stop playback", "停止播放"),
+    ("Play recording", "播放录音"),
     ("Enhancements", "音频增强"),
     ("Adjust each audio effect separately, then apply it.", "分别调整各项音效，然后应用。"),
     ("Bass boost", "低音增强"),

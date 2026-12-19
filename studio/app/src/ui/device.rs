@@ -74,6 +74,9 @@ pub struct DeviceUi {
     apps: Vec<String>,
     /// When the sound page last asked the headset how it stands.
     pub audio_read: Option<std::time::Instant>,
+    /// Dedicated foreground progress reads renew the short recording lease.
+    pub microphone_test_read: Option<std::time::Instant>,
+    pub microphone_test_owner: Option<String>,
     /// The onboard button being changed on the Buttons tab.
     pub onboard_edit: Option<super::onboard::ButtonEdit>,
     /// The Buttons tab shows the Hypershift layer rather than the normal one.

@@ -133,6 +133,18 @@ class FakeHostEqualizer:
         self.enhancements[direction][name] = validated
 
 
+class FakeMicrophoneTestAudio:
+    """A synthetic 1-second mono test clip; never opens an audio endpoint."""
+
+    def capture(self, should_stop, receive, maximum_frames):
+        if not should_stop():
+            receive(b'\x00\x10' * min(48_000, maximum_frames))
+
+    def playback(self, should_stop, pcm, progress):
+        if not should_stop():
+            progress(len(pcm) // 4)
+
+
 class FakeBlackShark2020:
     def __init__(self):
         # The default status mirrors the actual captured headset reply.
@@ -1228,6 +1240,13 @@ class FakeHidBackend:
         for device in self.devices:
             if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
                 return device.headset.equalizer
+        return None
+
+    def microphone_test(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                from ..core.microphone_test import MicrophoneTest
+                return MicrophoneTest(FakeMicrophoneTestAudio())
         return None
 
     def open_input(self, info: HidDeviceInfo) -> FakeInputReader:

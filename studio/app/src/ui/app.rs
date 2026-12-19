@@ -249,6 +249,12 @@ impl App {
         }
     }
 
+    fn clear_microphone_test(&mut self) {
+        if let Some(serial) = self.device_ui.microphone_test_owner.take() {
+            self.send(Command::ClearMicrophoneTest(serial));
+        }
+    }
+
     /// Run whatever was waiting for the user to stop dragging.
     fn flush_pending(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
@@ -319,6 +325,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.settings.close_to_tray && self.tray_ok && self.capture.is_none() {
+            self.clear_microphone_test();
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             shell::hide();
         }
@@ -343,6 +350,7 @@ impl eframe::App for App {
         // that animates would otherwise keep asking for frames (issue #28).
         // Restoring the window brings a frame of its own.
         if self.hide_frames == 0 && self.capture.is_none() && ctx.input(|i| i.viewport().minimized == Some(true)) {
+            self.clear_microphone_test();
             return;
         }
         if let Some(version) = self.updates.just_updated() {
@@ -359,12 +367,17 @@ impl eframe::App for App {
             ui.set_max_width(ui.available_width().min(1480.0));
             self.page(ui, &snap)
         });
+        if self.page != Page::Device || self.device_ui.tab != Tab::Sound
+            || self.device_ui.microphone_test_owner.as_deref() != self.selected.as_deref() {
+            self.clear_microphone_test();
+        }
 
         self.toast_area(ctx, &snap);
         self.capture(ctx, &snap);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.clear_microphone_test();
         drop(TRAY.lock().unwrap().take());
     }
 }

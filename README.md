@@ -615,6 +615,8 @@ The **Enhancements** tab provides bass boost, playback and microphone voice clar
 
 The microphone **Noise suppression** control uses the version 2 OpenRazer Dynamics plugin for adaptive spectral reduction of steady background noise. It has a 0–100% strength control, operates before the gate and normalization, and adds approximately 21 ms of processing latency at 48 kHz when enabled with nonzero strength. Build/setup instructions and measured signal tests are in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component).
 
+The **Sound** tab also provides a user-initiated microphone test. Record for up to ten seconds through the matching Windows capture endpoint, view the level and listen to the result through the headset. The temporary clip stays in daemon memory, is cleared on leaving the test panel, and expires after two minutes. No test audio is sent over RPC or saved to disk.
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its

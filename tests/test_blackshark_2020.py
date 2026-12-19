@@ -269,6 +269,30 @@ def test_output_level_is_independent_of_microphone_gain(rig):
     assert device.get_audio()["microphone_volume"] == 100
 
 
+def test_microphone_test_capability_and_device_calls(rig):
+    device, _ = rig
+    assert device.capabilities()["audio"]["microphone_test"]["max_seconds"] == 10
+    assert device.get_audio()["microphone_test"]["state"] == "idle"
+    device.set_microphone_test("record")
+    with device.microphone_test._lock:
+        thread = device.microphone_test._thread
+    if thread is not None:
+        thread.join(timeout=2)
+    state = device.get_microphone_test()
+    assert state["state"] == "ready"
+    assert state["duration_ms"] == 1000
+    device.set_microphone_test("play")
+    with device.microphone_test._lock:
+        thread = device.microphone_test._thread
+    if thread is not None:
+        thread.join(timeout=2)
+    assert device.get_microphone_test()["state"] == "ready"
+    device.set_microphone_test("clear")
+    assert device.get_microphone_test()["state"] == "idle"
+    with pytest.raises(DeviceError):
+        device.set_microphone_test("anything_else")
+
+
 def test_capture_endpoint_matches_physical_usb_ancestor(monkeypatch):
     from openrazer_win.hid import windows_audio
     from openrazer_win.hid.devices import AttachedDevice

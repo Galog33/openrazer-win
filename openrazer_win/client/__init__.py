@@ -604,6 +604,14 @@ class RazerDevice:
     def set_host_enhancement(self, direction: str, name: str, enabled: bool, strength: int) -> None:
         self._call('set_host_enhancement', {'direction': direction, 'name': name, 'enabled': enabled, 'strength': strength})
 
+    @property
+    def microphone_test(self) -> dict:
+        """Progress only. Poll during an explicitly started short microphone test."""
+        return self._call('get_microphone_test')
+
+    def set_microphone_test(self, action: str) -> None:
+        self._call('set_microphone_test', action)
+
     def set_equalizer(self, enabled: bool) -> None:
         self._call('set_equalizer', bool(enabled))
 

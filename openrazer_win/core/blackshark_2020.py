@@ -10,6 +10,7 @@ from ..hid import equalizer_apo
 from ..protocol import blackshark_2020 as protocol
 from .blackshark import BlackSharkDevice
 from .device import DeviceError
+from .microphone_test import MAX_SECONDS, RETAIN_SECONDS
 
 # Both battery RPCs read the same status report. Cache it briefly so the UI
 # does not issue duplicate USB transactions for level and charging.
@@ -18,11 +19,12 @@ Status = TypeVar("Status")
 
 
 class BlackShark2020Device(BlackSharkDevice):
-    def __init__(self, info, channel, persistence=None, microphone=None, playback=None, equalizer=None):
+    def __init__(self, info, channel, persistence=None, microphone=None, playback=None, equalizer=None, microphone_test=None):
         super().__init__(info, channel, persistence)
         self.microphone = microphone
         self.playback = playback
         self.host_equalizer = equalizer
+        self.microphone_test = microphone_test
         self._battery: Optional[protocol.BatteryStatus] = None
         self._battery_at = 0.0
 
@@ -61,6 +63,8 @@ class BlackShark2020Device(BlackSharkDevice):
             if self.host_equalizer is not None:
                 caps["audio"]["host_equalizer"] = equalizer_apo.capabilities()
                 caps["audio"]["host_enhancements"] = equalizer_apo.ENHANCEMENTS
+            if self.microphone_test is not None:
+                caps["audio"]["microphone_test"] = {"max_seconds": MAX_SECONDS, "retain_seconds": RETAIN_SECONDS}
             caps["transport"]["wait_us"] = int(self.channel.wait * 1_000_000)
             self._capabilities = caps
         return self._capabilities
@@ -73,6 +77,8 @@ class BlackShark2020Device(BlackSharkDevice):
     def get_audio(self) -> dict:
         with self._lock:
             if not self.is_headset_connected():
+                if self.microphone_test is not None:
+                    self.microphone_test.clear()
                 return {"connected": False}
             enabled, level = self._sidetone_setting()
             audio = {"connected": True, "sidetone": enabled, "sidetone_level": level}
@@ -92,7 +98,33 @@ class BlackShark2020Device(BlackSharkDevice):
                 audio["host_equalizer"] = {
                     direction: self.host_equalizer.status(direction) for direction in equalizer_apo.PRESETS
                 }
+            if self.microphone_test is not None:
+                audio["microphone_test"] = self.microphone_test.status()
             return audio
+
+    def get_microphone_test(self) -> dict:
+        if self.microphone_test is None:
+            raise NotSupported("The microphone test is unavailable")
+        # Only the dedicated foreground test poll renews the recording lease.
+        return self.microphone_test.status(keep_alive=True)
+
+    def set_microphone_test(self, action: str) -> None:
+        if self.microphone_test is None:
+            raise NotSupported("The microphone test is unavailable")
+        if action not in ("record", "play", "stop", "clear"):
+            raise DeviceError("Choose record, play, stop or clear")
+        with self._lock:
+            if action in ("record", "play"):
+                self._status()
+            try:
+                getattr(self.microphone_test, action)()
+            except HidError as error:
+                raise DeviceError(str(error)) from error
+
+    def close(self) -> None:
+        if self.microphone_test is not None:
+            self.microphone_test.close()
+        super().close()
 
     def set_host_equalizer(self, request: dict) -> None:
         if self.host_equalizer is None:

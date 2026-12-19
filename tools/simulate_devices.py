@@ -82,7 +82,7 @@ def build_device(meta, persistence, recipes) -> Optional[RazerDevice]:
         return BlackShark2020Device(
             meta, FeatureChannel(backend, fake.headset_info, wait=0), persistence,
             microphone=backend.capture_volume(fake.headset_info), playback=backend.playback_volume(fake.headset_info),
-            equalizer=backend.host_equalizer(fake.headset_info))
+            equalizer=backend.host_equalizer(fake.headset_info), microphone_test=backend.microphone_test(fake.headset_info))
 
     if meta.pid in blackshark.PRODUCT_IDS:
         # Its own reports, and nothing to light.

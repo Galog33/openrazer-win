@@ -179,6 +179,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 host_equalizer(app, ui, device, &caps, &audio, "playback");
             } else {
                 microphone(app, ui, device, &audio, &caps);
+                microphone_test(app, ui, device, &audio, &caps);
                 host_equalizer(app, ui, device, &caps, &audio, "microphone");
             }
         });
@@ -191,11 +192,104 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 playback(app, ui, device, &audio);
             }
             microphone(app, ui, device, &audio, &caps);
+            microphone_test(app, ui, device, &audio, &caps);
             receiver(app, ui, device, &audio, &leds);
         } else if has_equalizer {
             equalizer(app, ui, device, &caps);
         }
     });
+}
+
+fn microphone_test(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {
+    let capability = &caps["audio"]["microphone_test"];
+    if !capability.is_object() {
+        return;
+    }
+    let state = &audio["microphone_test"];
+    let phase = state["state"].as_str().unwrap_or("idle");
+    let recording = phase == "recording";
+    let playing = phase == "playing";
+    let busy = recording || playing || phase == "clearing";
+    let stopping = state["stopping"] == true;
+    let duration = state["duration_ms"].as_f64().unwrap_or(0.0);
+    let elapsed = state["elapsed_ms"].as_f64().unwrap_or(0.0);
+    let maximum = capability["max_seconds"].as_f64().unwrap_or(10.0) * 1000.0;
+    let serial = device.serial.clone();
+    if busy {
+        let interval = Duration::from_millis(200);
+        if app.device_ui.microphone_test_read.is_none_or(|at| at.elapsed() >= interval) {
+            app.device_ui.microphone_test_read = Some(Instant::now());
+            app.send(Command::ReadMicrophoneTest(serial.clone()));
+        }
+        ui.ctx().request_repaint_after(interval);
+    }
+    let mut action = None;
+    widgets::group(ui, t("Microphone test"), |g| {
+        g.intro(t("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes."));
+        if let Some(error) = state["error"].as_str() {
+            g.custom(|ui| { ui.label(egui::RichText::new(error).color(theme::DANGER)); });
+        }
+        g.custom(|ui| {
+            ui.horizontal(|ui| {
+                if stopping || phase == "clearing" {
+                    widgets::badge(ui, t("Stopping…"), theme::WARN);
+                } else if recording {
+                    widgets::badge(ui, t("Recording"), theme::DANGER);
+                } else if playing {
+                    widgets::badge(ui, t("Playing recording"), ACCENT);
+                } else if duration > 0.0 {
+                    widgets::badge(ui, t("Recording ready"), ACCENT);
+                } else {
+                    ui.label(widgets::dim(t("No recording yet.")));
+                }
+                let shown = if busy { elapsed } else { duration };
+                let limit = if recording || duration == 0.0 { maximum } else { duration };
+                ui.label(format!("{:.1} / {:.1} {}", shown / 1000.0, limit / 1000.0, t("s")));
+            });
+            let limit = if recording || duration == 0.0 { maximum } else { duration };
+            let shown = if busy { elapsed } else { duration };
+            ui.add(egui::ProgressBar::new((shown / limit.max(1.0)).clamp(0.0, 1.0) as f32)
+                .desired_height(8.0).fill(if recording { theme::DANGER } else { ACCENT }));
+        });
+        if recording || duration > 0.0 {
+            g.field(if recording { t("Microphone level") } else { t("Recording peak") }, "", |ui| {
+                let peak = state["peak"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+                ui.label(format!("{peak:.0}%"));
+                ui.add(egui::ProgressBar::new((peak / 100.0) as f32).desired_width(100.0)
+                    .desired_height(8.0).fill(if peak >= 100.0 { theme::DANGER } else { ACCENT }));
+            });
+        }
+        g.custom(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if recording {
+                    if ui.add(Button::danger(t("Stop recording")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
+                        action = Some("stop");
+                    }
+                } else if ui.add(Button::primary(t("Record")).icon(icon::RECORD).small().enabled(!busy)).clicked() {
+                    action = Some("record");
+                }
+                if playing {
+                    if ui.add(Button::secondary(t("Stop playback")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
+                        action = Some("stop");
+                    }
+                } else if ui.add(Button::secondary(t("Play recording")).icon(icon::PLAY).small().enabled(!busy && duration > 0.0)).clicked() {
+                    action = Some("play");
+                }
+                if ui.add(Button::ghost(t("Clear")).icon(icon::CLEAR).small().enabled(!stopping && (busy || duration > 0.0))).clicked() {
+                    action = Some("clear");
+                }
+            });
+        });
+    });
+    if let Some(action) = action {
+        if matches!(action, "record" | "play") {
+            app.device_ui.microphone_test_owner = Some(serial.clone());
+        } else if action == "clear" {
+            app.device_ui.microphone_test_owner = None;
+        }
+        app.send(Command::Call { serial, method: "set_microphone_test".to_string(), args: vec![json!(action)],
+                                 zone: None, then: Then::MicrophoneTest });
+    }
 }
 
 fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str) {

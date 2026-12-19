@@ -16,6 +16,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Adjustable microphone noise suppression via version 2 of the optional OpenRazer Dynamics plugin. Adaptive spectral attenuation reduces steady background noise during speech, and normalization avoids boosting noise-dominated intervals. Existing gate and normalization profiles remain compatible.
 
+- **BlackShark V2 Pro (2020)**: Explicit microphone test with ten-second capture, peak meter, replay, stop and clear. Shared-mode WASAPI targets the receiver’s own capture and playback endpoints. Test samples are retained only in memory and automatically discarded.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

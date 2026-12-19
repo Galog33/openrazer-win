@@ -152,6 +152,8 @@ pub enum Command {
     Rescan,
     LoadDevice(String),
     ReadAudio(String),
+    ReadMicrophoneTest(String),
+    ClearMicrophoneTest(String),
     Call { serial: String, method: String, args: Vec<Value>, zone: Option<String>, then: Then },
     Software { serial: String, effect: String, options: Value },
     /// `quiet` for the automatic switch, which should not pop a toast every
@@ -197,6 +199,7 @@ pub enum Then {
     Power,
     Keyboard,
     Audio,
+    MicrophoneTest,
     /// The onboard profile on screen.
     Buttons,
 }
@@ -581,6 +584,20 @@ impl Worker {
         }
     }
 
+    fn read_microphone_test(&mut self, serial: &str) {
+        if self.caps(serial).is_some_and(|caps| caps["audio"]["microphone_test"].is_object()) {
+            let state = match self.with(|c| c.device(serial, "get_microphone_test", vec![], None)) {
+                Ok(state) => state,
+                Err(error) => json!({ "state": "idle", "error": error.to_string() }),
+            };
+            self.update(serial, |d| {
+                if let Some(audio) = &mut d.audio {
+                    audio["microphone_test"] = state;
+                }
+            });
+        }
+    }
+
     fn read_keyboard(&mut self, serial: &str, caps: &Value) {
         if caps["game_mode"] == true {
             if let Ok(on) = self.with(|c| c.device(serial, "get_game_mode", vec![], None)) {
@@ -671,6 +688,12 @@ impl Worker {
                 self.load_device(&serial);
             }
             Command::ReadAudio(serial) => self.read_audio(&serial),
+            Command::ReadMicrophoneTest(serial) => self.read_microphone_test(&serial),
+            Command::ClearMicrophoneTest(serial) => {
+                // Automatic cleanup on leaving the panel. A disconnected
+                // receiver has already discarded its in-memory recording.
+                let _ = self.with(|c| c.device(&serial, "set_microphone_test", vec![json!("clear")], None));
+            }
             Command::Call { serial, method, args, zone, then } => {
                 let result = self.with(|c| c.device(&serial, &method, args, zone.as_deref()));
                 self.report(&result, None);
@@ -691,6 +714,7 @@ impl Worker {
                         (Then::Power, _) => self.read_power(&serial, true),
                         (Then::Keyboard, Some(caps)) => self.read_keyboard(&serial, &caps),
                         (Then::Audio, _) => self.read_audio(&serial),
+                        (Then::MicrophoneTest, _) => self.read_microphone_test(&serial),
                         _ => {}
                     }
                 }

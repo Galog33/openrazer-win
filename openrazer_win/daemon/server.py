@@ -87,6 +87,7 @@ DEVICE_METHODS = {
     'get_audio', 'get_microphone_muted', 'set_microphone_volume', 'set_playback_volume', 'set_sidetone', 'set_sidetone_level',
     'set_host_equalizer',
     'set_host_enhancement',
+    'get_microphone_test', 'set_microphone_test',
     'set_equalizer', 'set_equalizer_preset', 'set_equalizer_bands',
     'set_do_not_disturb', 'set_dongle_led',
     'set_microphone_noise_cancelling', 'set_power_saving', 'get_trace',
@@ -651,6 +652,10 @@ class DaemonService:
             # The DPI the mouse has now: a report that only repeats it, as
             # after a wake, is no button press.
             self.osd.dpi_read(device.serial, result)
+        if method in ('get_microphone_test', 'set_microphone_test'):
+            # Test progress and temporary recordings never participate in
+            # the persistent hardware profile, even when frequently polled.
+            return result
         self.persistence.save()
         self._keep_in_profile(device)
         return result

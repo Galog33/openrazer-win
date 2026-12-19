@@ -38,6 +38,43 @@ def _call(interface, index, result_type, parameter_types, *args):
     return method(interface, *args)
 
 
+@contextmanager
+def activate_endpoint(endpoint_id: str, interface_id: str, apartment: int = 0):
+    """Activate a specific MMDevice interface on the calling thread."""
+    if sys.platform != 'win32':
+        raise HidError('Windows audio is unavailable on this platform')
+    ole = ctypes.WinDLL('ole32')
+    ole.CoInitializeEx.argtypes = [_VOID, _DWORD]
+    ole.CoInitializeEx.restype = _HRESULT
+    ole.CoCreateInstance.argtypes = [ctypes.POINTER(GUID), _VOID, _DWORD,
+                                       ctypes.POINTER(GUID), ctypes.POINTER(_VOID)]
+    ole.CoCreateInstance.restype = _HRESULT
+    ole.CoUninitialize.argtypes = []
+    ole.CoUninitialize.restype = None
+    initialized = ole.CoInitializeEx(None, apartment)
+    if initialized & 0xffffffff != _RPC_E_CHANGED_MODE:
+        _check(initialized)
+    enumerator, endpoint, interface = _VOID(), _VOID(), _VOID()
+    try:
+        clsid = _guid('BCDE0395-E52F-467C-8E3D-C4579291692E')
+        enumerator_id = _guid('A95664D2-9614-4F35-A746-DE8DB63617E6')
+        iid = _guid(interface_id)
+        _check(ole.CoCreateInstance(ctypes.byref(clsid), None, _CLSCTX_INPROC_SERVER,
+                                   ctypes.byref(enumerator_id), ctypes.byref(enumerator)))
+        # IMMDeviceEnumerator::GetDevice and IMMDevice::Activate.
+        _check(_call(enumerator, 5, _HRESULT, [ctypes.c_wchar_p, ctypes.POINTER(_VOID)],
+                     endpoint_id, ctypes.byref(endpoint)))
+        _check(_call(endpoint, 3, _HRESULT, [ctypes.POINTER(GUID), _DWORD, _VOID, ctypes.POINTER(_VOID)],
+                     ctypes.byref(iid), _CLSCTX_INPROC_SERVER, None, ctypes.byref(interface)))
+        yield interface
+    finally:
+        for pointer in (interface, endpoint, enumerator):
+            if pointer.value:
+                _call(pointer, 2, _DWORD, [])  # IUnknown::Release
+        if initialized >= 0:
+            ole.CoUninitialize()
+
+
 def _hid_instance(path: str) -> str:
     return path.removeprefix('\\\\?\\').rsplit('#{', 1)[0].replace('#', '\\')
 
@@ -97,30 +134,7 @@ class _WindowsEndpointVolume:
     def _volume(self):
         if sys.platform != 'win32':
             raise HidError('Windows audio volume is unavailable on this platform')
-        endpoint_id = self._endpoint_id()
-        ole = ctypes.WinDLL('ole32')
-        ole.CoInitializeEx.argtypes = [_VOID, _DWORD]
-        ole.CoInitializeEx.restype = _HRESULT
-        ole.CoCreateInstance.argtypes = [ctypes.POINTER(GUID), _VOID, _DWORD,
-                                         ctypes.POINTER(GUID), ctypes.POINTER(_VOID)]
-        ole.CoCreateInstance.restype = _HRESULT
-        ole.CoUninitialize.argtypes = []
-        ole.CoUninitialize.restype = None
-        initialized = ole.CoInitializeEx(None, 0)
-        if initialized & 0xffffffff != _RPC_E_CHANGED_MODE:
-            _check(initialized)
-        enumerator, endpoint, volume = _VOID(), _VOID(), _VOID()
-        try:
-            clsid = _guid('BCDE0395-E52F-467C-8E3D-C4579291692E')
-            enumerator_id = _guid('A95664D2-9614-4F35-A746-DE8DB63617E6')
-            volume_id = _guid('5CDF2C82-841E-4546-9722-0CF74078229A')
-            _check(ole.CoCreateInstance(ctypes.byref(clsid), None, _CLSCTX_INPROC_SERVER,
-                                       ctypes.byref(enumerator_id), ctypes.byref(enumerator)))
-            # IMMDeviceEnumerator::GetDevice and IMMDevice::Activate.
-            _check(_call(enumerator, 5, _HRESULT, [ctypes.c_wchar_p, ctypes.POINTER(_VOID)],
-                         endpoint_id, ctypes.byref(endpoint)))
-            _check(_call(endpoint, 3, _HRESULT, [ctypes.POINTER(GUID), _DWORD, _VOID, ctypes.POINTER(_VOID)],
-                         ctypes.byref(volume_id), _CLSCTX_INPROC_SERVER, None, ctypes.byref(volume)))
+        with activate_endpoint(self._endpoint_id(), '5CDF2C82-841E-4546-9722-0CF74078229A') as volume:
             if self.require_hardware_volume:
                 # The microphone gain is specifically a hardware control.
                 support = _DWORD()
@@ -128,12 +142,6 @@ class _WindowsEndpointVolume:
                 if not support.value & _ENDPOINT_HARDWARE_SUPPORT_VOLUME:
                     raise HidError('The headset microphone has no hardware volume control')
             yield volume
-        finally:
-            for pointer in (volume, endpoint, enumerator):
-                if pointer.value:
-                    _call(pointer, 2, _DWORD, [])  # IUnknown::Release
-            if initialized >= 0:
-                ole.CoUninitialize()
 
     def get_level(self) -> int:
         with self._volume() as volume:

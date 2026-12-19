@@ -2,6 +2,17 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Microphone test", "Проверка микрофона"),
+    ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "Запишите короткий фрагмент и прослушайте его на уменьшенной громкости. Запись хранится в памяти и удаляется через две минуты."),
+    ("Stopping…", "Остановка…"),
+    ("Recording", "Запись"),
+    ("Playing recording", "Воспроизведение записи"),
+    ("Recording ready", "Запись готова"),
+    ("No recording yet.", "Записи пока нет."),
+    ("Microphone level", "Уровень микрофона"),
+    ("Recording peak", "Пиковый уровень записи"),
+    ("Stop playback", "Остановить воспроизведение"),
+    ("Play recording", "Воспроизвести запись"),
     ("Enhancements", "Улучшения"),
     ("Adjust each audio effect separately, then apply it.", "Настройте каждый звуковой эффект отдельно и примените его."),
     ("Bass boost", "Усиление басов"),

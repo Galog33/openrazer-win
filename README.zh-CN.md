@@ -568,6 +568,8 @@ Studio 提供独立的耳机输出和麦克风十段均衡器（31 Hz–16 kHz�
 
 麦克风**噪声抑制**使用 OpenRazer Dynamics 第二版插件，对持续背景噪声进行自适应频谱抑制。强度可调范围为 0–100%，处理先于语音门限和音量标准化，在 48 kHz 下启用非零强度时增加约 21 毫秒延迟。编译、安装及测量结果详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。
 
+**声音**选项卡还提供用户主动启动的麦克风测试。通过对应的 Windows 麦克风端点录制最多十秒的音频，查看电平并通过耳机试听。临时录音只保存在后台服务的内存中，离开测试面板时清除，两分钟后自动过期。音频不会通过 RPC 传输或保存至磁盘。
+
 ### BlackShark V2 HyperSpeed
 
 Windows 称它为 **Razer BlackShark V2 HS 2.4**：在 USB 接收器上是 `1532:0565`，
