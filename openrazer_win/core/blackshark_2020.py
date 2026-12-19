@@ -17,9 +17,10 @@ Status = TypeVar("Status")
 
 
 class BlackShark2020Device(BlackSharkDevice):
-    def __init__(self, info, channel, persistence=None, microphone=None):
+    def __init__(self, info, channel, persistence=None, microphone=None, playback=None):
         super().__init__(info, channel, persistence)
         self.microphone = microphone
+        self.playback = playback
         self._battery: Optional[protocol.BatteryStatus] = None
         self._battery_at = 0.0
 
@@ -48,6 +49,7 @@ class BlackShark2020Device(BlackSharkDevice):
                         audio={"sidetone_max": protocol.SIDETONE_MAX,
                                "sidetone_readback": False,
                                "microphone_volume": self.microphone is not None,
+                               "playback_volume": self.playback is not None,
                                # Physical button toggles did not change Windows mute,
                                # gain or any of the receiver's three HID collections.
                                "microphone_mute_readback": False,
@@ -76,7 +78,25 @@ class BlackShark2020Device(BlackSharkDevice):
                     # The USB audio endpoint may be absent temporarily, though
                     # the HID receiver still answers its power/sidetone queries.
                     pass
+            if self.playback is not None:
+                try:
+                    audio["playback_volume"] = self.playback.get_level()
+                except HidError:
+                    pass
             return audio
+
+    def set_playback_volume(self, level: int) -> None:
+        level = int(level)
+        if not 0 <= level <= 100:
+            raise DeviceError("Playback level must be between 0 and 100")
+        if self.playback is None:
+            raise NotSupported("The headset playback endpoint is unavailable")
+        with self._lock:
+            self._status()
+            try:
+                self.playback.set_level(level)
+            except HidError as error:
+                raise DeviceError(str(error)) from error
 
     def set_microphone_volume(self, level: int) -> None:
         level = int(level)

@@ -81,7 +81,7 @@ def build_device(meta, persistence, recipes) -> Optional[RazerDevice]:
         backend.add(fake)
         return BlackShark2020Device(
             meta, FeatureChannel(backend, fake.headset_info, wait=0), persistence,
-            microphone=backend.capture_volume(fake.headset_info))
+            microphone=backend.capture_volume(fake.headset_info), playback=backend.playback_volume(fake.headset_info))
 
     if meta.pid in blackshark.PRODUCT_IDS:
         # Its own reports, and nothing to light.
@@ -168,6 +168,7 @@ def checks_for(device: RazerDevice) -> list:
             # A headset whose sidetone goes up to nothing has none to set.
             device.set_sidetone_level(sidetone) if sidetone else None,
             device.set_microphone_volume(85) if caps['audio'].get('microphone_volume') else None,
+            device.set_playback_volume(85) if caps['audio'].get('playback_volume') else None,
             device.set_equalizer_preset('game') if caps['audio'].get('equalizer_presets') else None,
             device.get_audio())))
     if caps['custom_frame']:

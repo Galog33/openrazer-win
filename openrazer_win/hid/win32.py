@@ -471,6 +471,10 @@ class Win32HidBackend:
         from .windows_audio import WindowsCaptureVolume
         return WindowsCaptureVolume(info)
 
+    def playback_volume(self, info: HidDeviceInfo):
+        from .windows_audio import WindowsPlaybackVolume
+        return WindowsPlaybackVolume(info)
+
     def open_input(self, info: HidDeviceInfo) -> Win32InputReader:
         """Open a collection for reading its input reports.
 

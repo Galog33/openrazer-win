@@ -1,8 +1,8 @@
-"""Access the hardware microphone gain of a specific USB audio device.
+"""Access the microphone and playback levels of a specific USB audio device.
 
 Windows owns USB Audio Class volume requests. Use its endpoint API and
 match the audio endpoint's PnP ancestry to the control HID's physical USB
-device, so neither the default microphone nor a similarly named one is used.
+device, so neither the default audio device nor a similarly named one is used.
 """
 from __future__ import annotations
 
@@ -66,8 +66,12 @@ def _usb_ancestor(instance: str, prefix: str) -> str:
     return ''
 
 
-class WindowsCaptureVolume:
-    """The active capture endpoint of the same physical receiver as `info`."""
+class _WindowsEndpointVolume:
+    """An audio endpoint of the same physical receiver as `info`."""
+
+    direction: int
+    name: str
+    require_hardware_volume: bool
 
     def __init__(self, info: HidDeviceInfo):
         self.info = info
@@ -77,18 +81,18 @@ class WindowsCaptureVolume:
         root = _usb_ancestor(_hid_instance(self.info.path), prefix)
         if not root:
             raise HidError('The headset USB device is unavailable')
-        endpoint_prefix = 'SWD\\MMDEVAPI\\{0.0.1.'
+        endpoint_prefix = 'SWD\\MMDEVAPI\\{{0.0.{0}.'.format(self.direction)
         matches = [node.instance_id[len('SWD\\MMDEVAPI\\'):] for node in list_attached()
                    if node.instance_id.upper().startswith(endpoint_prefix)
                    and _usb_ancestor(node.instance_id, prefix) == root]
         if len(matches) != 1:
-            raise HidError('Could not identify one microphone endpoint for the headset')
+            raise HidError('Could not identify one {0} endpoint for the headset'.format(self.name))
         return matches[0]
 
     @contextmanager
     def _volume(self):
         if sys.platform != 'win32':
-            raise HidError('Windows microphone volume is unavailable on this platform')
+            raise HidError('Windows audio volume is unavailable on this platform')
         endpoint_id = self._endpoint_id()
         ole = ctypes.WinDLL('ole32')
         ole.CoInitializeEx.argtypes = [_VOID, _DWORD]
@@ -113,11 +117,12 @@ class WindowsCaptureVolume:
                          endpoint_id, ctypes.byref(endpoint)))
             _check(_call(endpoint, 3, _HRESULT, [ctypes.POINTER(GUID), _DWORD, _VOID, ctypes.POINTER(_VOID)],
                          ctypes.byref(volume_id), _CLSCTX_INPROC_SERVER, None, ctypes.byref(volume)))
-            # IAudioEndpointVolume::QueryHardwareSupport: exclude software-only controls.
-            support = _DWORD()
-            _check(_call(volume, 19, _HRESULT, [ctypes.POINTER(_DWORD)], ctypes.byref(support)))
-            if not support.value & _ENDPOINT_HARDWARE_SUPPORT_VOLUME:
-                raise HidError('The headset microphone has no hardware volume control')
+            if self.require_hardware_volume:
+                # The microphone gain is specifically a hardware control.
+                support = _DWORD()
+                _check(_call(volume, 19, _HRESULT, [ctypes.POINTER(_DWORD)], ctypes.byref(support)))
+                if not support.value & _ENDPOINT_HARDWARE_SUPPORT_VOLUME:
+                    raise HidError('The headset microphone has no hardware volume control')
             yield volume
         finally:
             for pointer in (volume, endpoint, enumerator):
@@ -135,7 +140,21 @@ class WindowsCaptureVolume:
 
     def set_level(self, level: int) -> None:
         if not 0 <= level <= 100:
-            raise HidError('Microphone level must be between 0 and 100')
+            raise HidError('{0} level must be between 0 and 100'.format(self.name.capitalize()))
         with self._volume() as volume:
             # IAudioEndpointVolume::SetMasterVolumeLevelScalar.
             _check(_call(volume, 7, _HRESULT, [ctypes.c_float, ctypes.POINTER(GUID)], level / 100, None))
+
+
+class WindowsCaptureVolume(_WindowsEndpointVolume):
+    direction = 1
+    name = 'microphone'
+    require_hardware_volume = True
+
+
+class WindowsPlaybackVolume(_WindowsEndpointVolume):
+    direction = 0
+    name = 'playback'
+    # Synapse's output slider controls the Windows endpoint level. Windows
+    # implements it in software when the receiver lacks hardware volume.
+    require_hardware_volume = False

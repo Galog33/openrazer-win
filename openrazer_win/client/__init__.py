@@ -595,6 +595,9 @@ class RazerDevice:
     def set_microphone_volume(self, level: int) -> None:
         self._call('set_microphone_volume', int(level))
 
+    def set_playback_volume(self, level: int) -> None:
+        self._call('set_playback_volume', int(level))
+
     def set_equalizer(self, enabled: bool) -> None:
         self._call('set_equalizer', bool(enabled))
 

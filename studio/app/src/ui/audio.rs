@@ -1,7 +1,7 @@
 //! A headset's sound: the settings it keeps itself, and where its mute button stands.
 //!
-//! These live in the headset rather than on this PC, so they follow it to a
-//! phone or a console, and there is nothing to save or put back here.
+//! Hardware settings live in the headset. Windows endpoint controls are
+//! shown separately for devices that expose them.
 
 use super::app::App;
 use crate::worker::{Command, Detail, Device, Snapshot, Then};
@@ -92,12 +92,49 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     let has_equalizer = !names(&caps["audio"]["equalizer_presets"]).is_empty();
     super::device::tab_columns(ui, has_equalizer, 0.46, |ui, column| {
         if column == 0 {
+            if caps["audio"]["playback_volume"] == true {
+                playback(app, ui, device, &audio);
+            }
             microphone(app, ui, device, &audio, &caps);
             receiver(app, ui, device, &audio, &leds);
         } else if has_equalizer {
             equalizer(app, ui, device, &caps);
         }
     });
+}
+
+fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {
+    let serial = device.serial.clone();
+    let edit = app.edits.entry(serial.clone()).or_default();
+    let mut changed = false;
+    let mut settings = None;
+    widgets::group(ui, t("Playback"), |g| {
+        if audio["playback_volume"].is_number() {
+            g.field(t("Output volume"), t("Adjusts the headset's Windows output volume."), |ui| {
+                changed = widgets::slider_field(ui, ("playback-volume", &serial), &mut edit.audio.playback_volume, 0.0..=100.0, 1.0, 0, "%", 72.0);
+            });
+        } else {
+            g.intro(t("Not reported yet."));
+        }
+        if cfg!(windows) {
+            g.field(t("Windows audio"), "", |ui| {
+                if ui.add(Button::secondary(t("Sound settings")).small()).clicked() {
+                    settings = Some(false);
+                }
+                if ui.add(Button::secondary(t("Volume mixer")).small()).clicked() {
+                    settings = Some(true);
+                }
+            });
+        }
+    });
+    if changed {
+        let level = edit.audio.playback_volume.round() as i64;
+        edit.touch();
+        app.debounce(format!("playback-volume:{serial}"), call(&serial, "set_playback_volume", json!(level)), 250);
+    }
+    if settings.is_some_and(|mixer| !crate::shell::open_audio_settings(mixer)) {
+        app.toast(t("Could not open Windows sound settings."), true);
+    }
 }
 
 fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {

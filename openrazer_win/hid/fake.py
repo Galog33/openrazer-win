@@ -102,6 +102,19 @@ class FakeHeadset:
         return blackshark.Status.OK, b'\x00'
 
 
+class FakePlaybackVolume:
+    def __init__(self):
+        self.level = 100
+
+    def get_level(self) -> int:
+        return self.level
+
+    def set_level(self, level: int) -> None:
+        if not 0 <= level <= 100:
+            raise HidError('unexpected playback level')
+        self.level = level
+
+
 class FakeBlackShark2020:
     def __init__(self):
         # The default status mirrors the actual captured headset reply.
@@ -114,6 +127,7 @@ class FakeBlackShark2020:
         self._pending_reply = None
         self.sidetone_gain = 0xc0
         self.microphone_level = 100
+        self.playback = FakePlaybackVolume()
 
     def get_level(self) -> int:
         return self.microphone_level
@@ -1183,6 +1197,12 @@ class FakeHidBackend:
         for device in self.devices:
             if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
                 return device.headset
+        return None
+
+    def playback_volume(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset.playback
         return None
 
     def open_input(self, info: HidDeviceInfo) -> FakeInputReader:

@@ -32,6 +32,7 @@ def test_protocol_and_device_detection(rig):
     assert caps["idle_time_requires_connection"] is True
     assert caps["audio"]["sidetone_max"] == 100
     assert caps["audio"]["sidetone_readback"] is False
+    assert caps["audio"]["playback_volume"] is True
     assert caps["audio"]["microphone_mute_readback"] is False
     assert caps["idle_time_choices"] == [0, 900, 1800, 2700, 3600]
     assert protocol.battery_request() == bytes.fromhex("ff 0a 00 fd 04 12 f1 02 05").ljust(64, b"\x00")
@@ -172,7 +173,7 @@ def test_sidetone_captured_gain(level, gain):
 def test_sidetone_uses_last_requested_setting_and_restores_level(rig):
     device, fake = rig
     assert device.get_audio() == {"connected": True, "sidetone": False, "sidetone_level": 50,
-                                  "microphone_volume": 100}
+                                  "microphone_volume": 100, "playback_volume": 100}
     assert len(fake.feature_reports) == 1  # discovering the controls must not change the setting
     device.set_sidetone_level(75)
     assert fake.headset.sidetone_gain == 0xe3
@@ -201,10 +202,13 @@ def test_sidetone_cli_uses_zero_as_off_and_has_no_equalizer(capsys):
         assert fake.headset.sidetone_gain == 0xc0
         _set_headset(device, "mic-volume", "81")
         assert fake.headset.microphone_level == 81
+        _set_headset(device, "output-volume", "64")
+        assert fake.headset.playback.level == 64
         _show_headset(device)
     output = capsys.readouterr().out
     assert "off (last requested value" in output
     assert "mic volume  81%" in output
+    assert "output volume  64%" in output
     assert "equalizer" not in output
 
 
@@ -234,6 +238,18 @@ def test_microphone_gain_readback_and_invalid_level(rig):
     assert fake.headset.microphone_level == 81
 
 
+def test_output_level_is_independent_of_microphone_gain(rig):
+    device, fake = rig
+    assert device.get_audio()["playback_volume"] == 100
+    device.set_playback_volume(35)
+    assert device.get_audio()["playback_volume"] == 35
+    assert fake.headset.microphone_level == 100
+    with pytest.raises(DeviceError, match="between 0 and 100"):
+        device.set_playback_volume(-1)
+    assert fake.headset.playback.level == 35
+    assert device.get_audio()["microphone_volume"] == 100
+
+
 def test_capture_endpoint_matches_physical_usb_ancestor(monkeypatch):
     from openrazer_win.hid import windows_audio
     from openrazer_win.hid.devices import AttachedDevice
@@ -242,15 +258,22 @@ def test_capture_endpoint_matches_physical_usb_ancestor(monkeypatch):
     first = r"SWD\MMDEVAPI\{0.0.1.00000000}.{first}"
     second = r"SWD\MMDEVAPI\{0.0.1.00000000}.{second}"
     render = r"SWD\MMDEVAPI\{0.0.0.00000000}.{speaker}"
+    other_render = r"SWD\MMDEVAPI\{0.0.0.00000000}.{other}"
     root = r"USB\VID_1532&PID_0528\FIRST"
-    ancestors = {hid_id.lower(): root, first.lower(): root, second.lower(): root + '2', render.lower(): root}
+    ancestors = {hid_id.lower(): root, first.lower(): root, second.lower(): root + '2', render.lower(): root, other_render.lower(): root + '2'}
     monkeypatch.setattr(windows_audio, '_usb_ancestor', lambda node, prefix: ancestors.get(node.lower(), ''))
     nodes = [AttachedDevice(node, 'Same friendly name', 'AudioEndpoint', None, None)
-             for node in (first, second, render)]
+             for node in (first, second, render, other_render)]
     monkeypatch.setattr(windows_audio, 'list_attached', lambda: nodes)
     control = HidDeviceInfo(r"\\?\hid#vid_1532&pid_0528&mi_03&col03#first#{guid}", 0x1532, 0x0528)
     microphone = windows_audio.WindowsCaptureVolume(control)
     assert microphone._endpoint_id() == r"{0.0.1.00000000}.{first}"
+    playback = windows_audio.WindowsPlaybackVolume(control)
+    assert playback._endpoint_id() == r"{0.0.0.00000000}.{speaker}"
+    assert not playback.require_hardware_volume
+    ancestors[other_render.lower()] = root
+    with pytest.raises(HidError, match="one playback endpoint"):
+        playback._endpoint_id()
     ancestors[second.lower()] = root
     with pytest.raises(HidError, match="one microphone endpoint"):
         microphone._endpoint_id()

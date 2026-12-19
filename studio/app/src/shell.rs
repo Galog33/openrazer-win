@@ -39,6 +39,12 @@ mod win {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    pub fn open_audio_settings(mixer: bool) -> bool {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let uri = wide(if mixer { "ms-settings:apps-volume" } else { "ms-settings:sound" });
+        unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOW) as isize > 32 }
+    }
+
     fn find(title: &str) -> Option<HWND> {
         let title = wide(title);
         let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
@@ -236,6 +242,7 @@ mod win {
         true
     }
     pub fn show() {}
+    pub fn open_audio_settings(_mixer: bool) -> bool { false }
     pub fn hide() {}
     pub fn toggle() {}
     pub fn round_corners(_title: &str) {}
@@ -245,7 +252,7 @@ mod win {
     }
 }
 
-pub use win::{above_taskbar, claim_single_instance, hide, notify, round_corners, show, toggle};
+pub use win::{above_taskbar, claim_single_instance, hide, notify, open_audio_settings, round_corners, show, toggle};
 
 /// The program's icon: a green ring with a bright core, drawn rather than
 /// shipped, so the tray, the window and the executable all agree.
