@@ -144,19 +144,19 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
             }
             let top = caps["audio"]["sidetone_max"].as_f64().unwrap_or(15.0);
             g.field(t("Level"), "", |ui| {
+                // This row is laid out right to left; reserve the right edge
+                // for Apply before the slider takes the remaining width.
+                if write_only {
+                    let button = if edit.audio.sidetone { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+                    if ui.add(button.small().min_width(68.0).enabled(edit.audio.sidetone)).clicked() {
+                        later.push((format!("sidetone:{serial}"), call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))));
+                    }
+                }
                 ui.add_enabled_ui(edit.audio.sidetone, |ui| {
                     if widgets::slider_field(ui, ("sidetone", &serial), &mut edit.audio.sidetone_level, 0.0..=top, 1.0, 0, "", 72.0) {
                         later.push((format!("sidetone:{serial}"), call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))));
                     }
                 });
-                if write_only && ui.add(Button::primary(t("Apply")).small()).clicked() {
-                    let command = if edit.audio.sidetone {
-                        call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))
-                    } else {
-                        call(&serial, "set_sidetone", json!(false))
-                    };
-                    later.push((format!("sidetone:{serial}"), command));
-                }
             });
         }
         if audio["microphone_noise_cancelling"].is_boolean() && g.switch(t("Noise cancelling"), t("Takes background noise out of what the microphone picks up."), &mut edit.audio.noise_cancelling) {
