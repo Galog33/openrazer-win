@@ -10,6 +10,8 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Ten-band output equalizer (31, 63, 125, 250 and 500 Hz; 1, 2, 4, 8 and 16 kHz; ±12 dB), with Game, Movie, Music and Custom presets and reset, via Equalizer APO.
 - [x] Link saved audio profiles (including output EQ) to games and programs using the existing foreground application switcher. Real-headset application switching still needs a listening test.
 - [x] Save and select local audio profiles.
+- [ ] Rename profiles and import/export them through Studio (these actions were confirmed in the current Synapse 4 profile menu).
+- [ ] Optional finer-grained per-game output EQ override: Synapse can override just the current playback EQ for a foreground game. Studio currently links a complete audio profile, including microphone settings and enhancements.
 
 ## Enhancement
 
@@ -29,6 +31,10 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Microphone noise suppression with strength control (adaptive spectral filtering).
 
 The physical mute button remains operational on the headset. During hardware testing it did not produce a readable HID or Windows microphone status change. Studio identifies that limitation. Live sidetone readback is also unverified, so Studio shows the last requested value.
+
+A second direct review of Synapse 4 (RazerAppEngine 4.0.896) with the connected 2020 receiver verified all four relevant tabs and the profile actions menu. The Mic tab exposes microphone gain, voice gate, test, normalization, voice clarity, noise suppression, EQ and sidetone. There is no separate software microphone mute switch or physical-button status indicator for this model in that interface. Neither item is a missing Synapse 4 feature. The older Synapse 3 master guide describes microphone muting under volume control; the current model-specific interface takes precedence for parity.
+
+A read-only Windows Core Audio check on the matching capture endpoint returned hardware support mask `0x01` (hardware volume supported, hardware mute and meter flags absent). Windows can provide its own software endpoint mute in shared mode, independently of the headset's physical mute switch. The prior physical-button test found no HID report or Windows mute-state change, so the real switch position cannot presently be inferred from that endpoint. No audio settings were changed for this review. See [Microsoft's endpoint hardware support documentation](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolume-queryhardwaresupport).
 
 ## Power
 
