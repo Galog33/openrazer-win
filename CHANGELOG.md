@@ -14,6 +14,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Playback bass boost, playback and microphone voice clarity, plus independent volume normalization and an adjustable microphone voice gate in the Enhancements tab. Dynamics use the optional original OpenRazer Dynamics plugin hosted by Equalizer APO, with smooth, bounded stereo-linked gain and a sample-peak guard.
 
+- **BlackShark V2 Pro (2020)**: Adjustable microphone noise suppression via version 2 of the optional OpenRazer Dynamics plugin. Adaptive spectral attenuation reduces steady background noise during speech, and normalization avoids boosting noise-dominated intervals. Existing gate and normalization profiles remain compatible.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

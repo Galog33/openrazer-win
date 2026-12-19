@@ -133,6 +133,7 @@ Examples:
   openrazer-win headset mic-clarity 50
   openrazer-win headset mic-normalization 70
   openrazer-win headset voice-gate 50   microphone threshold (0-100)
+  openrazer-win headset mic-noise-suppression 70
   openrazer-win headset eq -3,0,0,0,0,0,0,2,3,3
                                          your own curve: ten bands, -9 to 6 dB;
                                          on the V3 X it is the curve of the preset
@@ -1081,6 +1082,7 @@ HOST_EFFECT_SETTINGS = {
     'mic-clarity': ('microphone', 'voice_clarity'),
     'mic-normalization': ('microphone', 'normalization'),
     'voice-gate': ('microphone', 'voice_gate'),
+    'mic-noise-suppression': ('microphone', 'noise_suppression'),
 }
 
 

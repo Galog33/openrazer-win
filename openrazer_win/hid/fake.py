@@ -122,7 +122,8 @@ class FakeHostEqualizer:
         self.enhancements = {direction: equalizer_apo.default_enhancements(direction) for direction in equalizer_apo.ENHANCEMENTS}
 
     def status(self, direction):
-        return dict(self.settings[direction], status="ready", dynamics_ready=True, enhancements=self.enhancements[direction])
+        return dict(self.settings[direction], status="ready", dynamics_ready=True, noise_ready=True,
+                    enhancements=self.enhancements[direction])
 
     def apply(self, direction, settings):
         self.settings[direction] = equalizer_apo.validate(direction, settings)

@@ -87,18 +87,24 @@ fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value,
         "voice_clarity" => (t("Voice clarity"), t("Emphasizes speech frequencies and reduces muddiness.")),
         "normalization" => (t("Volume normalization"), t("Smoothly brings quiet and loud sounds closer together.")),
         "voice_gate" => (t("Voice gate"), t("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice.")),
+        "noise_suppression" => (t("Noise suppression"), t("Reduces steady background noise during speech. High strength can soften quiet speech details.")),
         _ => return,
     };
     let serial = device.serial.clone();
     let edit = app.edits.entry(serial.clone()).or_default();
     let Some(draft) = edit.audio.host_enhancements.get_mut(&(direction.to_string(), name.to_string())) else { return };
     let ready = state["status"] == "ready";
-    let needs_dynamics = matches!(name, "normalization" | "voice_gate");
-    let dynamics_ready = !needs_dynamics || state["dynamics_ready"] == true;
+    let dynamics_ready = match name {
+        "noise_suppression" => state["noise_ready"] == true,
+        "normalization" | "voice_gate" => state["dynamics_ready"] == true,
+        _ => true,
+    };
     let mut apply = false;
     widgets::group(ui, title, |g| {
         if !ready {
             g.intro(t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements."));
+        } else if !dynamics_ready && name == "noise_suppression" {
+            g.intro(t("Install the OpenRazer noise suppression component to use this effect."));
         } else if !dynamics_ready {
             g.intro(t("Install the OpenRazer dynamics component to use this effect."));
         }

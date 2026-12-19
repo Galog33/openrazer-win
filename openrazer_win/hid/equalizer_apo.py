@@ -33,10 +33,11 @@ PRESETS = {
 }
 ENHANCEMENTS = {
     "playback": ("bass_boost", "voice_clarity", "normalization"),
-    "microphone": ("voice_clarity", "normalization", "voice_gate"),
+    "microphone": ("noise_suppression", "voice_clarity", "normalization", "voice_gate"),
 }
-DYNAMICS = ("normalization", "voice_gate")
+DYNAMICS = ("normalization", "voice_gate", "noise_suppression")
 DYNAMICS_PLUGIN = "OpenRazerDynamics.dll"
+DYNAMICS_V2_PLUGIN = "OpenRazerDynamics2.dll"
 # Published Equalizer APO CLSIDs and endpoint effect property keys:
 # https://github.com/mirror/equalizerapo/blob/master/helpers/RegistryHelper.h
 # https://github.com/mirror/equalizerapo/blob/master/DeviceAPOInfo.cpp
@@ -129,11 +130,17 @@ def render_config(guid: str, settings: dict, direction="playback") -> bytes:
         lines += ["Preamp: {0:.4g} dB".format(-headroom if headroom else 0), *filters]
     normalize = strengths.get("normalization", 0)
     gate = enhancements.get("voice_gate", {"enabled": False, "strength": 50})
-    if normalize or gate["enabled"]:
-        # The plugin follows all static filters, gates first then levels the
-        # signal. Only the fixed library name and validated numbers are emitted.
-        lines.append('VSTPlugin: Library "{0}" Level {1:.2f} Gate {2} Thresh {3:.2f}'.format(
-            DYNAMICS_PLUGIN, normalize, int(gate["enabled"]), gate["strength"] / 100))
+    noise = strengths.get("noise_suppression", 0)
+    if normalize or gate["enabled"] or noise:
+        # Noise reduction precedes the gate and leveler. Keep legacy saved
+        # filters reproducible until a new dynamics effect is explicitly applied.
+        use_v2 = settings.get("dynamics_version") == 2 or noise > 0
+        plugin = DYNAMICS_V2_PLUGIN if use_v2 else DYNAMICS_PLUGIN
+        line = 'VSTPlugin: Library "{0}" Level {1:.2f} Gate {2} Thresh {3:.2f}'.format(
+            plugin, normalize, int(gate["enabled"]), gate["strength"] / 100)
+        if use_v2:
+            line += " Noise {0:.2f}".format(noise)
+        lines.append(line)
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -147,10 +154,16 @@ def _read_managed(direction, content):
         metadata = json.loads(lines[1][2:])
         settings = validate(direction, metadata)
         if "enhancements" in metadata:
-            if not isinstance(metadata["enhancements"], dict) or set(metadata["enhancements"]) != set(ENHANCEMENTS[direction]):
+            allowed = set(ENHANCEMENTS[direction])
+            if (not isinstance(metadata["enhancements"], dict)
+                    or set(metadata["enhancements"]) not in (allowed, allowed - {"noise_suppression"})):
                 raise ValueError("unexpected enhancement settings")
             settings["enhancements"] = {name: validate_enhancement(direction, name, value)
                                          for name, value in metadata["enhancements"].items()}
+        if "dynamics_version" in metadata:
+            if type(metadata["dynamics_version"]) is not int or metadata["dynamics_version"] != 2:
+                raise ValueError("unknown dynamics version")
+            settings["dynamics_version"] = 2
         if content != render_config(guid, settings, direction):
             raise ValueError("managed filters were edited")
         return guid, settings
@@ -179,11 +192,19 @@ def _config_directory():
         return Path(winreg.QueryValueEx(key, "ConfigPath")[0])
 
 
-def _dynamics_installed():
+def _plugin_installed(name):
     import winreg
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EqualizerAPO",
                         0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-        return (Path(winreg.QueryValueEx(key, "InstallPath")[0]) / "VSTPlugins" / DYNAMICS_PLUGIN).is_file()
+        return (Path(winreg.QueryValueEx(key, "InstallPath")[0]) / "VSTPlugins" / name).is_file()
+
+
+def _dynamics_installed():
+    return _plugin_installed(DYNAMICS_PLUGIN)
+
+
+def _dynamics_v2_installed():
+    return _plugin_installed(DYNAMICS_V2_PLUGIN)
 
 
 def _endpoint_attached(direction: str, guid: str) -> bool:
@@ -212,15 +233,24 @@ class EqualizerApo:
     """Apply one managed include per endpoint, preserving existing APO settings."""
 
     def __init__(self, playback, microphone, config_directory=_config_directory, attached=_endpoint_attached,
-                 dynamics_installed=_dynamics_installed):
+                 dynamics_installed=_dynamics_installed, dynamics_v2_installed=_dynamics_v2_installed):
         self.endpoints = {"playback": playback, "microphone": microphone}
         self.config_directory = config_directory
         self.attached = attached
         self.dynamics_installed = dynamics_installed
+        self.dynamics_v2_installed = dynamics_v2_installed
 
     def dynamics_ready(self):
+        if self.noise_ready():
+            return True
         try:
             return self.dynamics_installed()
+        except (OSError, ImportError, ValueError):
+            return False
+
+    def noise_ready(self):
+        try:
+            return self.dynamics_v2_installed()
         except (OSError, ImportError, ValueError):
             return False
 
@@ -271,8 +301,10 @@ class EqualizerApo:
                     state = settings
             except (OSError, ValueError, IndexError, HidError):
                 pass
-        return dict(state, status=availability, enhancements=state.get("enhancements", default_enhancements(direction)),
-                    dynamics_ready=self.dynamics_ready())
+        effects = default_enhancements(direction)
+        effects.update(state.get("enhancements", {}))
+        return dict(state, status=availability, enhancements=effects,
+                    dynamics_ready=self.dynamics_ready(), noise_ready=self.noise_ready())
 
     def apply(self, direction, settings):
         settings = validate(direction, settings)
@@ -280,6 +312,8 @@ class EqualizerApo:
 
     def apply_enhancement(self, direction, name, setting):
         setting = validate_enhancement(direction, name, setting)
+        if name == "noise_suppression" and setting["enabled"] and not self.noise_ready():
+            raise HidError("Install the OpenRazer noise suppression component first")
         if name in DYNAMICS and setting["enabled"] and not self.dynamics_ready():
             raise HidError("Install the OpenRazer dynamics component first")
         self._apply(direction, enhancement=(name, setting))
@@ -299,9 +333,19 @@ class EqualizerApo:
                 current.update(eq)
             if enhancement is not None:
                 name, setting = enhancement
-                effects = current.get("enhancements", default_enhancements(direction))
+                effects = default_enhancements(direction)
+                effects.update(current.get("enhancements", {}))
                 effects[name] = setting
                 current["enhancements"] = effects
+                if name in DYNAMICS and setting["enabled"]:
+                    if self.noise_ready():
+                        current["dynamics_version"] = 2
+                    elif not effects.get("noise_suppression", {}).get("enabled"):
+                        current.pop("dynamics_version", None)
+                elif name == "noise_suppression" and not self.noise_ready() and self.dynamics_ready():
+                    # Permit restoring the old gate/leveler when the upgraded
+                    # component was removed and the user turns noise reduction off.
+                    current.pop("dynamics_version", None)
             include = self._include(managed)
             prefix = BOM if original.startswith(BOM) else b""
             body = original[len(prefix):]

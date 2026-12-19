@@ -175,6 +175,8 @@ def checks_for(device: RazerDevice) -> list:
                                        "bands": [0] * 10}) if caps['audio'].get('host_equalizer') else None,
             device.set_host_enhancement({"direction": "playback", "name": "bass_boost", "enabled": True,
                                          "strength": 50}) if caps['audio'].get('host_enhancements') else None,
+            device.set_host_enhancement({"direction": "microphone", "name": "noise_suppression", "enabled": True,
+                                         "strength": 50}) if "noise_suppression" in (caps['audio'].get('host_enhancements') or {}).get('microphone', ()) else None,
             device.get_audio())))
     if caps['custom_frame']:
         rows, columns = caps['matrix_dimensions'] or (1, 1)

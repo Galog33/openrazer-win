@@ -566,6 +566,8 @@ Studio 提供独立的耳机输出和麦克风十段均衡器（31 Hz–16 kHz�
 
 **音频增强**选项卡提供低音增强、耳机和麦克风人声清晰度、输入和输出音量标准化以及麦克风语音门限。低音和人声清晰度通过 Equalizer APO 的独立频率滤波器实现。音量标准化和语音门限需要本地编译的可选 OpenRazer Dynamics 插件，详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。各音频端点及效果均独立设置，点击应用后生效。
 
+麦克风**噪声抑制**使用 OpenRazer Dynamics 第二版插件，对持续背景噪声进行自适应频谱抑制。强度可调范围为 0–100%，处理先于语音门限和音量标准化，在 48 kHz 下启用非零强度时增加约 21 毫秒延迟。编译、安装及测量结果详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。
+
 ### BlackShark V2 HyperSpeed
 
 Windows 称它为 **Razer BlackShark V2 HS 2.4**：在 USB 接收器上是 `1532:0565`，

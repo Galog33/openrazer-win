@@ -25,7 +25,8 @@ def apo(tmp_path):
     main = tmp_path / "config.txt"
     original = b"\xef\xbb\xbf# user settings\r\nDevice: other speaker\r\nPreamp: -1 dB\r\n"
     main.write_bytes(original)
-    adapter = EqualizerApo(Endpoint(OUTPUT), Endpoint(MIC), lambda: tmp_path, lambda *_: True, lambda: False)
+    adapter = EqualizerApo(Endpoint(OUTPUT), Endpoint(MIC), lambda: tmp_path, lambda *_: True,
+                          lambda: False, lambda: False)
     return adapter, main, original
 
 
@@ -45,13 +46,13 @@ def test_independent_scoped_equalizers_preserve_config(apo):
     assert b"Device: " + OUTPUT.encode() in output and MIC.encode() not in output
     assert b"Device: " + MIC.encode() in mic and OUTPUT.encode() not in mic
     assert b"Preamp: -3 dB" in output and b"GraphicEQ: 31 3; 63 3" in output
-    assert adapter.status("playback") == dict(playback, status="ready", dynamics_ready=False,
+    assert adapter.status("playback") == dict(playback, status="ready", dynamics_ready=False, noise_ready=False,
                                               enhancements=default_enhancements("playback"))
-    assert adapter.status("microphone") == dict(microphone, status="ready", dynamics_ready=False,
+    assert adapter.status("microphone") == dict(microphone, status="ready", dynamics_ready=False, noise_ready=False,
                                                 enhancements=default_enhancements("microphone"))
     adapter.apply("playback", dict(playback, enabled=False))
     assert b"GraphicEQ:" not in main.with_name("openrazer-blackshark-2020-playback.txt").read_bytes()
-    assert adapter.status("microphone") == dict(microphone, status="ready", dynamics_ready=False,
+    assert adapter.status("microphone") == dict(microphone, status="ready", dynamics_ready=False, noise_ready=False,
                                                 enhancements=default_enhancements("microphone"))
     assert main.read_bytes() == config
 
@@ -147,6 +148,7 @@ def test_dynamics_require_component_and_preserve_static_effects(apo):
 @pytest.mark.parametrize("direction,name,setting", [
     ("microphone", "bass_boost", {"enabled": True, "strength": 50}),
     ("playback", "voice_gate", {"enabled": True, "strength": 50}),
+    ("playback", "noise_suppression", {"enabled": True, "strength": 50}),
     ("playback", "voice_clarity", {"enabled": True, "strength": -1}),
     ("playback", "normalization", {"enabled": True, "strength": 101}),
     ("playback", "bass_boost", {"enabled": 1, "strength": 50}),
@@ -157,3 +159,42 @@ def test_invalid_enhancement_requests(apo, direction, name, setting):
     with pytest.raises(HidError):
         adapter.apply_enhancement(direction, name, setting)
     assert main.read_bytes() == original
+
+
+def test_noise_suppression_uses_v2_and_migrates_legacy_settings(apo):
+    adapter, main, _ = apo
+    adapter.dynamics_installed = lambda: True
+    legacy = dict(setting("microphone", "conference"), enhancements=default_enhancements("microphone"))
+    legacy["enhancements"].pop("noise_suppression")
+    legacy["enhancements"]["normalization"] = {"enabled": True, "strength": 80}
+    legacy["enhancements"]["voice_gate"] = {"enabled": True, "strength": 55}
+    managed = main.with_name("openrazer-blackshark-2020-microphone.txt")
+    managed.write_bytes(render_config(MIC, legacy, "microphone"))
+    main.write_bytes(b"\xef\xbb\xbfInclude: openrazer-blackshark-2020-microphone.txt\n" + main.read_bytes()[3:])
+    # Existing users can read their old curves before installing the new plugin.
+    before = managed.read_bytes()
+    assert adapter.status("microphone")["enhancements"]["noise_suppression"] == {"enabled": False, "strength": 50}
+    assert adapter.status("microphone")["enhancements"]["normalization"]["strength"] == 80
+    with pytest.raises(HidError, match="noise suppression component"):
+        adapter.apply_enhancement("microphone", "noise_suppression", {"enabled": True, "strength": 70})
+    assert managed.read_bytes() == before
+    adapter.dynamics_v2_installed = lambda: True
+    adapter.apply_enhancement("microphone", "noise_suppression", {"enabled": True, "strength": 70})
+    content = managed.read_bytes()
+    assert b'VSTPlugin: Library "OpenRazerDynamics2.dll" Level 0.80 Gate 1 Thresh 0.55 Noise 0.70' in content
+    assert b"GraphicEQ: 31 -8; 63 -5" in content
+    assert adapter.status("microphone")["noise_ready"] is True
+    assert adapter.status("microphone")["enhancements"]["normalization"]["strength"] == 80
+    assert not adapter.status("playback")["enabled"]
+    adapter.apply_enhancement("microphone", "noise_suppression", {"enabled": False, "strength": 70})
+    assert b"Level 0.80 Gate 1 Thresh 0.55 Noise 0.00" in managed.read_bytes()
+    assert adapter.status("microphone")["enhancements"]["voice_gate"]["enabled"]
+
+
+def test_v2_only_install_supports_all_dynamics(apo):
+    adapter, main, _ = apo
+    adapter.dynamics_v2_installed = lambda: True
+    adapter.apply_enhancement("playback", "normalization", {"enabled": True, "strength": 45})
+    managed = main.with_name("openrazer-blackshark-2020-playback.txt")
+    assert b'VSTPlugin: Library "OpenRazerDynamics2.dll" Level 0.45 Gate 0 Thresh 0.50 Noise 0.00' in managed.read_bytes()
+    assert adapter.status("playback")["dynamics_ready"] is True

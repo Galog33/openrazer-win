@@ -613,6 +613,8 @@ Studio provides separate ten-band output and microphone equalizers (31 Hz–16 k
 
 The **Enhancements** tab provides bass boost, playback and microphone voice clarity, volume normalization for both directions, and a microphone voice gate. Bass and clarity are independent frequency shaping filters through Equalizer APO. Normalization and the gate use the optional locally built OpenRazer Dynamics plugin, described in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component). Effects are applied explicitly, with independent endpoint settings.
 
+The microphone **Noise suppression** control uses the version 2 OpenRazer Dynamics plugin for adaptive spectral reduction of steady background noise. It has a 0–100% strength control, operates before the gate and normalization, and adds approximately 21 ms of processing latency at 48 kHz when enabled with nonzero strength. Build/setup instructions and measured signal tests are in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component).
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its

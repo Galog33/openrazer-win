@@ -1,6 +1,6 @@
 //! Small, allocation-free stereo dynamics processor for Equalizer APO.
 //! Build: rustc --edition 2021 --crate-type cdylib -C opt-level=3
-//!        -C panic=abort audio/openrazer_dynamics.rs -o OpenRazerDynamics.dll
+//!        -C panic=abort audio/openrazer_dynamics.rs -o OpenRazerDynamics2.dll
 //!
 //! The VST2 binary-interface layout and opcode numbers are public ABI facts,
 //! documented by the MIT-licensed https://github.com/RustAudio/vst-rs.
@@ -11,7 +11,10 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-const PARAMETER_NAMES: [&[u8]; 3] = [b"Level", b"Gate", b"Thresh"];
+mod noise_suppression;
+use noise_suppression::NoiseSuppressor;
+
+const PARAMETER_NAMES: [&[u8]; 4] = [b"Level", b"Gate", b"Thresh", b"Noise"];
 const TARGET_RMS: f32 = 0.1; // -20 dBFS RMS
 const SILENCE_RMS: f32 = 0.001_778_28; // -55 dBFS RMS
 const MAX_GAIN: f32 = 3.981_072; // +12 dB
@@ -79,7 +82,13 @@ impl Dynamics {
         }
     }
 
-    fn frame(&mut self, left: f32, right: f32, controls: &Controls) -> (f32, f32) {
+    fn frame(
+        &mut self,
+        left: f32,
+        right: f32,
+        controls: &Controls,
+        allow_boost: bool,
+    ) -> (f32, f32) {
         // The stereo-linked detector avoids changing the balance and also
         // works when APO supplies a silent second channel for a mono mic.
         let left = if left.is_finite() { left } else { 0.0 };
@@ -142,6 +151,9 @@ impl Dynamics {
                     .clamp(MIN_GAIN, MAX_GAIN)
                     .powf(controls.level)
             };
+            if !allow_boost {
+                self.desired_gain = self.desired_gain.min(1.0);
+            }
             // A 64-sample control interval makes the expensive gain math
             // independent of the host's variable block size.
             self.until_update = 64;
@@ -199,12 +211,55 @@ pub struct AEffect {
 }
 
 struct Instance {
-    parameter: [AtomicU32; 3],
+    parameter: [AtomicU32; 4],
     rate: AtomicU32,
     reset: AtomicBool,
     // The host serializes audio callbacks per instance. Control callbacks
     // use atomics exclusively and never take ownership of the audio state.
-    dsp: UnsafeCell<Dynamics>,
+    dsp: UnsafeCell<AudioProcessor>,
+}
+
+struct AudioProcessor {
+    dynamics: Dynamics,
+    noise: NoiseSuppressor,
+    noise_active: bool,
+}
+
+impl AudioProcessor {
+    fn new(rate: f32) -> Self {
+        Self {
+            dynamics: Dynamics::new(rate),
+            noise: NoiseSuppressor::new(rate),
+            noise_active: false,
+        }
+    }
+
+    fn reset(&mut self, rate: f32, noise_active: bool) {
+        self.dynamics = Dynamics::new(rate);
+        self.noise.reset(rate);
+        self.noise_active = noise_active;
+    }
+
+    fn frame(&mut self, left: f32, right: f32, controls: &Controls, strength: f32) -> (f32, f32) {
+        // Reduce the estimated noise floor before gating and normalization,
+        // so the leveler does not amplify the original noise.
+        let (left, right) = if strength > 0.0 {
+            self.noise.frame(left, right, strength)
+        } else {
+            (left, right)
+        };
+        let allow_boost = strength == 0.0 || self.noise.speech_present();
+        let (left, right) = self.dynamics.frame(left, right, controls, allow_boost);
+        if strength > 0.0 {
+            // Spectral filtering can slightly increase instantaneous peaks
+            // even while reducing energy, so protect the output independently
+            // of whether level normalization is enabled.
+            let gain = (PEAK_LIMIT / left.abs().max(right.abs()).max(1e-12)).min(1.0);
+            (left * gain, right * gain)
+        } else {
+            (left, right)
+        }
+    }
 }
 
 impl Instance {
@@ -214,10 +269,11 @@ impl Instance {
                 AtomicU32::new(0),
                 AtomicU32::new(0),
                 AtomicU32::new(0.5_f32.to_bits()),
+                AtomicU32::new(0),
             ],
             rate: AtomicU32::new(48_000_f32.to_bits()),
             reset: AtomicBool::new(true),
-            dsp: UnsafeCell::new(Dynamics::new(48_000.0)),
+            dsp: UnsafeCell::new(AudioProcessor::new(48_000.0)),
         }
     }
 
@@ -310,15 +366,24 @@ unsafe extern "C" fn dispatch(
             if value != 0 {
                 if let Some(state) = instance(effect) {
                     state.reset.store(true, Ordering::Release);
+                    // APO configures the parameters before resuming the effect.
+                    // Disabling noise processing keeps the original zero-delay path.
+                    (*effect).latency = if state.parameter(3) > 0.0 {
+                        noise_suppression::window_size(f32::from_bits(
+                            state.rate.load(Ordering::Relaxed),
+                        )) as i32
+                    } else {
+                        0
+                    };
                 }
             }
             1
         }
-        26 => isize::from((0..3).contains(&index)), // automatable
+        26 => isize::from((0..4).contains(&index)), // automatable
         35 => 1,                                    // effect category
         45 | 48 => write_string(data, b"OpenRazer Dynamics"),
         47 => write_string(data, b"OpenRazer"),
-        49 => 1000,
+        49 => 2000,
         58 => 2400,   // interface version
         71 | 72 => 1, // start/stop process
         _ => 0,
@@ -356,8 +421,12 @@ unsafe extern "C" fn process(
         return;
     }
     let dsp = &mut *state.dsp.get();
-    if state.reset.swap(false, Ordering::AcqRel) {
-        *dsp = Dynamics::new(f32::from_bits(state.rate.load(Ordering::Relaxed)));
+    let noise_strength = state.parameter(3);
+    if state.reset.swap(false, Ordering::AcqRel) || dsp.noise_active != (noise_strength > 0.0) {
+        dsp.reset(
+            f32::from_bits(state.rate.load(Ordering::Relaxed)),
+            noise_strength > 0.0,
+        );
     }
     let controls = Controls {
         level: state.parameter(0),
@@ -366,7 +435,12 @@ unsafe extern "C" fn process(
     };
     for frame in 0..frames as usize {
         // Read both channels before writing in case the host processes in place.
-        let (left, right) = dsp.frame(*left_in.add(frame), *right_in.add(frame), &controls);
+        let (left, right) = dsp.frame(
+            *left_in.add(frame),
+            *right_in.add(frame),
+            &controls,
+            noise_strength,
+        );
         *left_out.add(frame) = left;
         *right_out.add(frame) = right;
     }
@@ -382,7 +456,7 @@ pub extern "C" fn VSTPluginMain(_host: Option<Dispatcher>) -> *mut AEffect {
         set_parameter,
         get_parameter,
         programs: 1,
-        parameters: 3,
+        parameters: 4,
         inputs: 2,
         outputs: 2,
         flags: 1 << 4,
@@ -394,8 +468,8 @@ pub extern "C" fn VSTPluginMain(_host: Option<Dispatcher>) -> *mut AEffect {
         io_ratio: 1.0,
         object: state.cast(),
         user: ptr::null_mut(),
-        unique_id: i32::from_be_bytes(*b"ORDy"),
-        version: 1000,
+        unique_id: i32::from_be_bytes(*b"ORD2"),
+        version: 2000,
         process_replacing: process,
         process_double_replacing: None,
         future: [0; 56],
@@ -411,7 +485,7 @@ mod tests {
         let mut sum = 0.0;
         for i in 0..rate * seconds {
             let sample = amplitude * (std::f32::consts::TAU * 1000.0 * i as f32 / dsp.rate).sin();
-            let (left, right) = dsp.frame(sample, sample * 0.5, &controls);
+            let (left, right) = dsp.frame(sample, sample * 0.5, &controls, true);
             assert!((right - left * 0.5).abs() < 1e-6);
             if i >= rate * (seconds - 1) {
                 sum += left * left;
@@ -448,7 +522,7 @@ mod tests {
         assert!(rms(&mut dsp, control, 0.0001, 4) < 0.0001);
         assert!(rms(&mut dsp, control, 0.04, 4) > 0.05);
         for input in [1.0, 4.0, -4.0, f32::NAN, f32::INFINITY] {
-            let (l, r) = dsp.frame(input, input, &control);
+            let (l, r) = dsp.frame(input, input, &control, true);
             assert!(l.is_finite() && r.is_finite() && l.abs() <= 0.981 && r.abs() <= 0.981);
         }
     }
@@ -474,6 +548,62 @@ mod tests {
             gate: false,
             threshold: 0.01,
         };
-        assert_eq!(dsp.frame(0.5, -0.75, &control), (0.5, -0.75));
+        assert_eq!(dsp.frame(0.5, -0.75, &control, true), (0.5, -0.75));
+    }
+
+    #[test]
+    fn normalization_does_not_restore_suppressed_background_noise() {
+        let rate = 48_000.0;
+        let mut noise_only = AudioProcessor::new(rate);
+        let mut leveled = AudioProcessor::new(rate);
+        let separate = Controls {
+            level: 0.0,
+            gate: false,
+            threshold: 0.01,
+        };
+        let combined = Controls {
+            level: 1.0,
+            ..separate
+        };
+        let mut seed = 42_u32;
+        let mut noise_energy = 0.0;
+        let mut leveled_energy = 0.0;
+        for i in 0..rate as usize * 5 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let sample = ((seed >> 8) as f32 / 16_777_216.0 - 0.5) * 0.06
+                + 0.018 * (std::f32::consts::TAU * 120.0 * i as f32 / rate).sin();
+            let (n, _) = noise_only.frame(sample, 0.0, &separate, 1.0);
+            let (l, _) = leveled.frame(sample, 0.0, &combined, 1.0);
+            if i >= rate as usize * 4 {
+                noise_energy += n * n;
+                leveled_energy += l * l;
+            }
+        }
+        assert!(
+            leveled_energy <= noise_energy * 1.2,
+            "{leveled_energy} > {noise_energy}"
+        );
+        let mut noise_energy = 0.0;
+        let mut leveled_energy = 0.0;
+        let mut phase = 0.0;
+        for i in 0..rate as usize * 3 {
+            // A changing harmonic signal models voiced speech; a stationary
+            // sine wave is itself a noise source the estimator should learn.
+            let time = i as f32 / rate;
+            let frequency = 140.0 + 25.0 * (std::f32::consts::TAU * 1.3 * time).sin();
+            phase += std::f32::consts::TAU * frequency / rate;
+            let voice =
+                0.04 * phase.sin() + 0.025 * (3.0 * phase).sin() + 0.02 * (7.0 * phase).sin();
+            let (n, _) = noise_only.frame(voice, 0.0, &separate, 1.0);
+            let (l, _) = leveled.frame(voice, 0.0, &combined, 1.0);
+            if i >= rate as usize * 2 {
+                noise_energy += n * n;
+                leveled_energy += l * l;
+            }
+        }
+        assert!(
+            leveled_energy > noise_energy * 1.25,
+            "{leveled_energy} <= {noise_energy}"
+        );
     }
 }
