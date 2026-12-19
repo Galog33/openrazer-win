@@ -354,7 +354,9 @@ class DeviceManager:
                 logger.warning('%s exposes no matching 64-byte feature collection', meta.name)
                 return None
             channel = FeatureChannel(self.backend, control, wait=blackshark_2020.WAIT_SECONDS)
-            return BlackShark2020Device(meta, channel, self.persistence)
+            factory = getattr(self.backend, 'capture_volume', None)
+            microphone = factory(control) if factory is not None else None
+            return BlackShark2020Device(meta, channel, self.persistence, microphone=microphone)
         if meta.pid in blackshark.PRODUCT_IDS:
             return self._build_blackshark(meta, infos)
         if meta.pid in blackshark_v2pro.PRODUCT_IDS:

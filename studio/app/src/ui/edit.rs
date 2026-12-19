@@ -47,6 +47,7 @@ impl Default for ZoneEdit {
 pub struct AudioEdit {
     pub sidetone: bool,
     pub sidetone_level: f64,
+    pub microphone_volume: f64,
     pub equalizer: bool,
     pub preset: String,
     pub bands: Vec<f64>,
@@ -63,6 +64,7 @@ impl AudioEdit {
         AudioEdit {
             sidetone: audio["sidetone"] == true,
             sidetone_level: audio["sidetone_level"].as_f64().unwrap_or(0.0),
+            microphone_volume: audio["microphone_volume"].as_f64().unwrap_or(0.0),
             equalizer: audio["equalizer"] == true,
             preset: audio["equalizer_preset"].as_str().unwrap_or_default().to_string(),
             bands: audio["equalizer_bands"].as_array().map(|b| b.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),

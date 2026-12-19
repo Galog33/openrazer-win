@@ -120,6 +120,13 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                 }
             });
         }
+        if caps["audio"]["microphone_volume"] == true && audio["microphone_volume"].is_number() {
+            g.field(t("Microphone input level"), t("Adjusts the headset's hardware microphone gain through Windows."), |ui| {
+                if widgets::slider_field(ui, ("microphone-volume", &serial), &mut edit.audio.microphone_volume, 0.0..=100.0, 1.0, 0, "%", 72.0) {
+                    later.push((format!("microphone-volume:{serial}"), call(&serial, "set_microphone_volume", json!(edit.audio.microphone_volume.round() as i64))));
+                }
+            });
+        }
         if has_sidetone {
             let write_only = caps["audio"]["sidetone_readback"] == false;
             let hint = if write_only { t("The headset cannot report its current setting. Controls show the last requested value or the initial default.") } else { t("The microphone played back quietly in the headset, so you do not shout.") };

@@ -80,7 +80,8 @@ def build_device(meta, persistence, recipes) -> Optional[RazerDevice]:
         fake = FakeRazerDevice(meta.pid, meta.name, headset=True)
         backend.add(fake)
         return BlackShark2020Device(
-            meta, FeatureChannel(backend, fake.headset_info, wait=0), persistence)
+            meta, FeatureChannel(backend, fake.headset_info, wait=0), persistence,
+            microphone=backend.capture_volume(fake.headset_info))
 
     if meta.pid in blackshark.PRODUCT_IDS:
         # Its own reports, and nothing to light.
@@ -116,7 +117,7 @@ def checks_for(device: RazerDevice) -> list:
     checks = [('serial', lambda: device.serial)]
     # Krakens report firmware over input reports the port does not read, and
     # nobody knows how to ask a Barracuda X for its own.
-    if caps.get('readback', True) and caps.get('protocol') not in ('barracuda', 'blackshark-2020'):
+    if caps.get('readback', True) and caps.get('protocol') != 'barracuda':
         checks.append(('firmware', lambda: device.firmware_version))
     for zone, zone_caps in caps['zones'].items():
         for effect in zone_caps['effects']:
@@ -166,6 +167,7 @@ def checks_for(device: RazerDevice) -> list:
         checks.append(('audio', lambda: (
             # A headset whose sidetone goes up to nothing has none to set.
             device.set_sidetone_level(sidetone) if sidetone else None,
+            device.set_microphone_volume(85) if caps['audio'].get('microphone_volume') else None,
             device.set_equalizer_preset('game') if caps['audio'].get('equalizer_presets') else None,
             device.get_audio())))
     if caps['custom_frame']:

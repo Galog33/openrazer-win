@@ -17,8 +17,9 @@ Status = TypeVar("Status")
 
 
 class BlackShark2020Device(BlackSharkDevice):
-    def __init__(self, info, channel, persistence=None):
+    def __init__(self, info, channel, persistence=None, microphone=None):
         super().__init__(info, channel, persistence)
+        self.microphone = microphone
         self._battery: Optional[protocol.BatteryStatus] = None
         self._battery_at = 0.0
 
@@ -29,7 +30,13 @@ class BlackShark2020Device(BlackSharkDevice):
 
     @property
     def firmware_version(self) -> str:
-        raise NotSupported("The original BlackShark firmware query is not documented")
+        with self._lock:
+            if self._firmware is None:
+                version = self._read_reply(protocol.firmware_request(), protocol.firmware_reply)
+                if version is None:
+                    raise DeviceError("No valid receiver firmware version reply")
+                self._firmware = version
+            return self._firmware
 
     def capabilities(self) -> dict:
         if self._capabilities is None:
@@ -39,6 +46,7 @@ class BlackShark2020Device(BlackSharkDevice):
                         idle_time_choices=list(protocol.IDLE_CHOICES),
                         audio={"sidetone_max": protocol.SIDETONE_MAX,
                                "sidetone_readback": False,
+                               "microphone_volume": self.microphone is not None,
                                "equalizer_presets": [],
                                "equalizer_frequencies": [],
                                "dongle_led_modes": []})
@@ -56,7 +64,28 @@ class BlackShark2020Device(BlackSharkDevice):
             if not self.is_headset_connected():
                 return {"connected": False}
             enabled, level = self._sidetone_setting()
-            return {"connected": True, "sidetone": enabled, "sidetone_level": level}
+            audio = {"connected": True, "sidetone": enabled, "sidetone_level": level}
+            if self.microphone is not None:
+                try:
+                    audio["microphone_volume"] = self.microphone.get_level()
+                except HidError:
+                    # The USB audio endpoint may be absent temporarily, though
+                    # the HID receiver still answers its power/sidetone queries.
+                    pass
+            return audio
+
+    def set_microphone_volume(self, level: int) -> None:
+        level = int(level)
+        if not 0 <= level <= 100:
+            raise DeviceError("Microphone level must be between 0 and 100")
+        if self.microphone is None:
+            raise NotSupported("The headset microphone endpoint is unavailable")
+        with self._lock:
+            self._status()
+            try:
+                self.microphone.set_level(level)
+            except HidError as error:
+                raise DeviceError(str(error)) from error
 
     def _sidetone_setting(self) -> tuple:
         saved = self.persistence.get_device_value(self.serial, "sidetone_2020", {})

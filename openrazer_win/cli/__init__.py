@@ -1017,6 +1017,8 @@ def _show_headset(device) -> None:
     # Not every headset has every setting: one it lacks is not in what it reports.
     if 'microphone_muted' in audio:
         print('  microphone  {0}'.format('muted' if audio['microphone_muted'] else 'on'))
+    if 'microphone_volume' in audio:
+        print('  mic volume  {0}%'.format(audio['microphone_volume']))
     if 'sidetone' in audio:
         value = 'level {0}'.format(audio['sidetone_level']) if audio['sidetone'] else 'off'
         if device.capabilities['audio'].get('sidetone_readback') is False:
@@ -1063,6 +1065,8 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
                 device.set_equalizer_bands([int(gain) for gain in value.split(',')])
             else:
                 device.set_equalizer_preset(value)
+        elif setting == 'mic-volume':
+            device.set_microphone_volume(int(value))
         elif setting == 'dnd':
             device.set_do_not_disturb(_on_off(value))
         elif setting == 'led':
@@ -1745,7 +1749,7 @@ def build_parser() -> argparse.ArgumentParser:
                   formatter_class=argparse.RawDescriptionHelpFormatter,
                   epilog=HEADSET_HELP)
     headset.add_argument('setting', nargs='?',
-                         choices=('sidetone', 'eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
+                         choices=('sidetone', 'mic-volume', 'eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
                                   'trace'))
     headset.add_argument('value', nargs='?')
     headset.add_argument('--device', '-d')

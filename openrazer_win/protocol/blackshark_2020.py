@@ -11,6 +11,7 @@ enable and timeout fields, and a little-endian timeout in seconds.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -35,6 +36,11 @@ SIDETONE_DEFAULT = 50
 # 0/Off=0xc0, 1=0xc1, 5=0xc3, 10=0xc5, 25=0xcc, 50=0xd7,
 # 75=0xe3, 90=0xea, 100=0xee. Synapse sends a single write without a GET.
 _SIDETONE_WRITE = bytes.fromhex("ff 0a 00 ff 04 0e f1 05 01 04 00")
+# The read-only receiver firmware query and its version string appear in the
+# start-firmware-updater-only-dongle-firmware-version-1.00.13.pcapng capture
+# attached to openrazer/openrazer#1280. Verified on the Windows receiver.
+_FIRMWARE_REQUEST = bytes.fromhex("ff 19 00 fd 04 07 00 05 02 05 00 00")
+_FIRMWARE_REPLY = bytes.fromhex("ff 1b 05 fe 07 04 0f 14 02")
 
 
 @dataclass(frozen=True)
@@ -90,3 +96,16 @@ def sidetone_write(level: int) -> bytes:
     # Round up to one of the receiver's 46 nonzero gain steps.
     gain = 0xc0 + (46 * level + 99) // 100
     return (_SIDETONE_WRITE + bytes([gain])).ljust(REPORT_SIZE, b"\x00")
+
+
+def firmware_request() -> bytes:
+    return _FIRMWARE_REQUEST.ljust(REPORT_SIZE, b"\x00")
+
+
+def firmware_reply(report: bytes) -> Optional[str]:
+    if len(report) != REPORT_SIZE or not report.startswith(_FIRMWARE_REPLY):
+        return None
+    version = report[len(_FIRMWARE_REPLY):].split(b",", 1)[0].split(b"\x00", 1)[0]
+    if not re.fullmatch(rb"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version):
+        return None
+    return "v" + version.decode("ascii")

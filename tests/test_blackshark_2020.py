@@ -48,6 +48,17 @@ def test_captured_reply_and_invalid_values():
     assert protocol.battery_reply(invalid).level is None
 
 
+def test_firmware_version_and_cache(rig):
+    device, fake = rig
+    assert protocol.firmware_request() == bytes.fromhex("ff 19 00 fd 04 07 00 05 02 05 00 00").ljust(64, b"\x00")
+    assert device.firmware_version == "v1.00.13"
+    assert device.firmware_version == "v1.00.13"
+    assert len(fake.feature_reports) == 1
+    assert protocol.firmware_reply(CAPTURED) is None
+    malformed = (bytes.fromhex("ff 1b 05 fe 07 04 0f 14 02") + b"not a version").ljust(64, b"\x00")
+    assert protocol.firmware_reply(malformed) is None
+
+
 def test_stale_reply_then_connected(rig):
     device, fake = rig
     fake.headset.replies = [bytes.fromhex("ff 01 00 fe 12 04 1f 08 05").ljust(64, b"\x00"), CAPTURED]
@@ -115,7 +126,8 @@ def test_sidetone_captured_gain(level, gain):
 
 def test_sidetone_uses_last_requested_setting_and_restores_level(rig):
     device, fake = rig
-    assert device.get_audio() == {"connected": True, "sidetone": False, "sidetone_level": 50}
+    assert device.get_audio() == {"connected": True, "sidetone": False, "sidetone_level": 50,
+                                  "microphone_volume": 100}
     assert len(fake.feature_reports) == 1  # discovering the controls must not change the setting
     device.set_sidetone_level(75)
     assert fake.headset.sidetone_gain == 0xe3
@@ -142,10 +154,47 @@ def test_sidetone_cli_uses_zero_as_off_and_has_no_equalizer(capsys):
         assert fake.headset.sidetone_gain == 0xcc
         _set_headset(device, "sidetone", "0")
         assert fake.headset.sidetone_gain == 0xc0
+        _set_headset(device, "mic-volume", "81")
+        assert fake.headset.microphone_level == 81
         _show_headset(device)
     output = capsys.readouterr().out
     assert "off (last requested value" in output
+    assert "mic volume  81%" in output
     assert "equalizer" not in output
+
+
+def test_microphone_gain_readback_and_invalid_level(rig):
+    device, fake = rig
+    assert device.capabilities()["audio"]["microphone_volume"]
+    assert device.get_audio()["microphone_volume"] == 100
+    device.set_microphone_volume(81)
+    assert fake.headset.microphone_level == 81
+    assert device.get_audio()["microphone_volume"] == 81
+    with pytest.raises(DeviceError, match="between 0 and 100"):
+        device.set_microphone_volume(101)
+    assert fake.headset.microphone_level == 81
+
+
+def test_capture_endpoint_matches_physical_usb_ancestor(monkeypatch):
+    from openrazer_win.hid import windows_audio
+    from openrazer_win.hid.devices import AttachedDevice
+    from openrazer_win.hid.base import HidDeviceInfo, HidError
+    hid_id = r"HID\VID_1532&PID_0528&MI_03&COL03\first"
+    first = r"SWD\MMDEVAPI\{0.0.1.00000000}.{first}"
+    second = r"SWD\MMDEVAPI\{0.0.1.00000000}.{second}"
+    render = r"SWD\MMDEVAPI\{0.0.0.00000000}.{speaker}"
+    root = r"USB\VID_1532&PID_0528\FIRST"
+    ancestors = {hid_id.lower(): root, first.lower(): root, second.lower(): root + '2', render.lower(): root}
+    monkeypatch.setattr(windows_audio, '_usb_ancestor', lambda node, prefix: ancestors.get(node.lower(), ''))
+    nodes = [AttachedDevice(node, 'Same friendly name', 'AudioEndpoint', None, None)
+             for node in (first, second, render)]
+    monkeypatch.setattr(windows_audio, 'list_attached', lambda: nodes)
+    control = HidDeviceInfo(r"\\?\hid#vid_1532&pid_0528&mi_03&col03#first#{guid}", 0x1532, 0x0528)
+    microphone = windows_audio.WindowsCaptureVolume(control)
+    assert microphone._endpoint_id() == r"{0.0.1.00000000}.{first}"
+    ancestors[second.lower()] = root
+    with pytest.raises(HidError, match="one microphone endpoint"):
+        microphone._endpoint_id()
 
 
 def test_sleep_timer_requires_readback(rig):

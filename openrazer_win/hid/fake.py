@@ -111,22 +111,33 @@ class FakeBlackShark2020:
         self.idle_enabled = True
         self.idle_seconds = 900
         self.ignore_idle_writes = 0
-        self._idle_reply = None
+        self._pending_reply = None
         self.sidetone_gain = 0xc0
+        self.microphone_level = 100
+
+    def get_level(self) -> int:
+        return self.microphone_level
+
+    def set_level(self, level: int) -> None:
+        if not 0 <= level <= 100:
+            raise HidError('unexpected BlackShark 2020 microphone level')
+        self.microphone_level = level
 
     def set_feature(self, data: bytes) -> None:
         if data == blackshark_2020.battery_request():
-            self._idle_reply = None
+            self._pending_reply = None
+        elif data == blackshark_2020.firmware_request():
+            self._pending_reply = (bytes.fromhex('ff 1b 05 fe 07 04 0f 14 02') + b'1.00.13,host').ljust(64, b'\x00')
         elif data == blackshark_2020.idle_request():
             body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
-            self._idle_reply = (bytes.fromhex('ff 0c 05 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+            self._pending_reply = (bytes.fromhex('ff 0c 05 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
         elif (len(data) == 64 and data.startswith(bytes.fromhex('ff 0a 00 ff 04 12 f1 05 41'))
               and data[9] in (0, 1) and not any(data[12:])):
             seconds = int.from_bytes(data[10:12], 'little')
             if seconds not in blackshark_2020.IDLE_CHOICES[1:]:
                 raise HidError('unexpected BlackShark 2020 sleep timer')
             body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
-            self._idle_reply = (bytes.fromhex('ff 01 00 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+            self._pending_reply = (bytes.fromhex('ff 01 00 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
             if self.ignore_idle_writes:
                 self.ignore_idle_writes -= 1
             else:
@@ -143,7 +154,7 @@ class FakeBlackShark2020:
     def get_feature(self, length: int, report_id: int) -> bytes:
         if not self.requested or length != 64 or report_id != 0xff:
             raise HidError('unexpected BlackShark 2020 read')
-        return self.replies.pop(0) if self.replies else self._idle_reply or self.reply
+        return self.replies.pop(0) if self.replies else self._pending_reply or self.reply
 
 
 class FakeHeadsetV3X:
@@ -1167,6 +1178,12 @@ class FakeHidBackend:
             if device.headset_info is not None and device.headset_info.path == info.path:
                 return FakeHidHandle(device, device.headset_info)
         raise HidError('no such fake device: {0}'.format(info.path))
+
+    def capture_volume(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset
+        return None
 
     def open_input(self, info: HidDeviceInfo) -> FakeInputReader:
         for device in self.devices:
