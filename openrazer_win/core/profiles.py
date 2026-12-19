@@ -180,6 +180,30 @@ class ProfileStore:
             self._mark_active(serial, name)
             self.save()
 
+    def deactivate(self, serial: str) -> None:
+        """Stop following a profile after an unsuccessful restoration."""
+        self.activate(serial, '')
+
+    def update_audio_active(self, serial: str, patch: dict) -> None:
+        """Merge a successful audio edit into the active profile only.
+
+        A playback change must not replace the microphone curve, nor may an
+        unavailable endpoint cause previously saved settings to disappear.
+        """
+        with self._lock:
+            name = self.active(serial)
+            if name is None:
+                return
+            current = self.get(serial, name)
+            audio = current.get('audio') or {}
+            equalizers = dict(audio.get('equalizers') or {})
+            equalizers.update(patch.get('equalizers') or {})
+            audio.update(patch)
+            if equalizers:
+                audio['equalizers'] = equalizers
+            current['audio'] = audio
+            self.update_active(serial, current)
+
     def update_active(self, serial: str, state: dict) -> None:
         """Write `state` into the active profile, unless it holds that already:
         rewriting the file, with a new time on it, for no change would be churn."""
@@ -229,6 +253,8 @@ def _entry(name: str, state: dict) -> dict:
         held['snaptap'] = state['snaptap']
     if state.get('bindings') is not None:
         held['bindings'] = state['bindings']
+    if state.get('audio') is not None:
+        held['audio'] = state['audio']
     # Through JSON: a copy that shares nothing with live state, in the shape it
     # will have once read back from the file.
     return {'name': name, 'saved': datetime.now().replace(microsecond=0).isoformat(),

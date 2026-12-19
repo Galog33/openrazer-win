@@ -18,6 +18,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Explicit microphone test with ten-second capture, peak meter, replay, stop and clear. Shared-mode WASAPI targets the receiver’s own capture and playback endpoints. Test samples are retained only in memory and automatically discarded.
 
+- **BlackShark V2 Pro (2020)**: Local audio profiles for output/microphone levels, sidetone, both EQs and all enhancements. Studio supports saving, duplicating, switching, automatic active-profile updates and existing foreground application links. Profile switching validates the required audio components and restores the previous settings if a write fails.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

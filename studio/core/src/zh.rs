@@ -2,6 +2,7 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.", "首个配置文件保存当前音频设置。新配置文件保留当前输入和输出音量，均衡器设为平坦，并关闭侧音和音效。应用的音频更改会保存到当前配置文件。最多十个配置文件。"),
     ("Microphone test", "麦克风测试"),
     ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "录制一段音频并以较低测试音量试听。音频仅保存在内存中，两分钟后自动清除。"),
     ("Stopping…", "正在停止…"),

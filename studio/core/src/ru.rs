@@ -2,6 +2,7 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.", "Первый профиль сохраняет текущие параметры звука. Новые профили сохраняют уровни входа и выхода, с ровным эквалайзером и выключенными самопрослушиванием и эффектами. Применённые изменения сохраняются в активном профиле. До десяти профилей."),
     ("Microphone test", "Проверка микрофона"),
     ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "Запишите короткий фрагмент и прослушайте его на уменьшенной громкости. Запись хранится в памяти и удаляется через две минуты."),
     ("Stopping…", "Остановка…"),

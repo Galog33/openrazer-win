@@ -198,3 +198,29 @@ def test_v2_only_install_supports_all_dynamics(apo):
     managed = main.with_name("openrazer-blackshark-2020-playback.txt")
     assert b'VSTPlugin: Library "OpenRazerDynamics2.dll" Level 0.45 Gate 0 Thresh 0.50 Noise 0.00' in managed.read_bytes()
     assert adapter.status("playback")["dynamics_ready"] is True
+
+
+def test_complete_profile_round_trip_preserves_other_endpoint(apo):
+    adapter, main, original = apo
+    adapter.apply("microphone", setting("microphone", "conference"))
+    mic = adapter.profile_state("microphone")
+    adapter.apply("playback", setting("playback", "music"))
+    adapter.apply_enhancement("playback", "bass_boost", {"enabled": True, "strength": 72})
+    music = adapter.profile_state("playback")
+    adapter.apply_profile("playback", default_settings())
+    assert adapter.profile_state("playback")["bands"] == [0] * 10
+    assert not adapter.profile_state("playback")["enhancements"]["bass_boost"]["enabled"]
+    adapter.apply_profile("playback", music)
+    assert adapter.profile_state("playback") == music
+    assert adapter.profile_state("microphone") == mic
+    assert main.read_bytes().endswith(original[3:])
+    assert main.read_bytes().count(b"Include: ") == 2
+
+
+def test_profile_preflight_refuses_missing_noise_plugin(apo):
+    adapter, main, original = apo
+    requested = dict(default_settings(), enhancements={"noise_suppression": {"enabled": True, "strength": 60}})
+    with pytest.raises(HidError, match="requires the OpenRazer noise suppression component"):
+        adapter.prepare_profile("microphone", requested)
+    assert main.read_bytes() == original
+    assert list(main.parent.iterdir()) == [main]

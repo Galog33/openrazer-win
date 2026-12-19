@@ -84,6 +84,9 @@ pub struct Detail {
     pub macros: Option<Value>,
     /// A headset's own sound settings.
     pub audio: Option<Value>,
+    /// Advances when an audio profile is applied, so pending edits meant for
+    /// the previous profile cannot overwrite the one just selected.
+    pub audio_profile_revision: u64,
     /// Onboard button memory, for mice that have it:
     /// `{ profiles, profile, buttons: [{id, name}], bindings: { normal: [..], hypershift: [..] }, macros }`,
     /// the bindings in the same order as the buttons, the macros by id as bindings spell it.
@@ -152,6 +155,7 @@ pub enum Command {
     Rescan,
     LoadDevice(String),
     ReadAudio(String),
+    AudioProfileCall { serial: String, method: String, argument: Value, revision: u64 },
     ReadMicrophoneTest(String),
     ClearMicrophoneTest(String),
     Call { serial: String, method: String, args: Vec<Value>, zone: Option<String>, then: Then },
@@ -613,6 +617,12 @@ impl Worker {
 
     /// Read back what switching profiles changed on the device.
     fn after_switch(&mut self, serial: &str) {
+        if self.caps(serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+            self.read_audio(serial);
+            self.update(serial, |d| d.audio_profile_revision += 1);
+            self.load_persistence();
+            return;
+        }
         if let Some(caps) = self.caps(serial) {
             // A profile switches more than the lighting: the keyswitch mode,
             // DPI and polling rate, Snap Tap and the bindings.
@@ -649,7 +659,23 @@ impl Worker {
     fn read_profiles(&mut self, serial: &str) {
         if let Ok(list) = self.with(|c| c.call("profile.list", json!({ "serial": serial }))) {
             let rows = list.as_array().cloned().unwrap_or_default();
-            self.update(serial, |d| d.profiles = rows);
+            let changed = {
+                let shared = self.shared.lock().unwrap();
+                let active = rows.iter().find(|row| row["active"] == true).map(|row| &row["name"]);
+                shared.details.get(serial).is_some_and(|detail| {
+                    detail.caps.as_ref().is_some_and(|caps| caps["audio"]["profiles"] == true)
+                        && detail.profiles.iter().find(|row| row["active"] == true).map(|row| &row["name"]) != active
+                })
+            };
+            if changed {
+                self.read_audio(serial);
+            }
+            self.update(serial, |d| {
+                d.profiles = rows;
+                if changed {
+                    d.audio_profile_revision += 1;
+                }
+            });
         }
     }
 
@@ -687,7 +713,22 @@ impl Worker {
                 self.load_persistence();
                 self.load_device(&serial);
             }
-            Command::ReadAudio(serial) => self.read_audio(&serial),
+            Command::ReadAudio(serial) => {
+                if self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    self.read_profiles(&serial);
+                }
+                self.read_audio(&serial);
+            }
+            Command::AudioProfileCall { serial, method, argument, revision } => {
+                if self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    self.read_profiles(&serial);
+                }
+                let current = self.shared.lock().unwrap().details.get(&serial)
+                    .map_or(0, |detail| detail.audio_profile_revision);
+                if current == revision {
+                    self.handle(Command::Call { serial, method, args: vec![argument], zone: None, then: Then::Audio });
+                }
+            }
             Command::ReadMicrophoneTest(serial) => self.read_microphone_test(&serial),
             Command::ClearMicrophoneTest(serial) => {
                 // Automatic cleanup on leaving the panel. A disconnected

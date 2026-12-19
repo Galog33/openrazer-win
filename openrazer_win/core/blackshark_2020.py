@@ -16,6 +16,14 @@ from .microphone_test import MAX_SECONDS, RETAIN_SECONDS
 # does not issue duplicate USB transactions for level and charging.
 CACHE_SECONDS = 5.0
 Status = TypeVar("Status")
+AUDIO_PROFILE_WRITES = (
+    "set_playback_volume", "set_microphone_volume", "set_sidetone", "set_sidetone_level",
+    "set_host_equalizer", "set_host_enhancement",
+)
+
+
+class AudioProfileRollbackError(DeviceError):
+    """A failed switch also failed to restore at least one original setting."""
 
 
 class BlackShark2020Device(BlackSharkDevice):
@@ -51,6 +59,7 @@ class BlackShark2020Device(BlackSharkDevice):
                         idle_time_max=protocol.IDLE_CHOICES[-1],
                         idle_time_choices=list(protocol.IDLE_CHOICES),
                         audio={"sidetone_max": protocol.SIDETONE_MAX,
+                               "profiles": True,
                                "sidetone_readback": False,
                                "microphone_volume": self.microphone is not None,
                                "playback_volume": self.playback is not None,
@@ -149,6 +158,118 @@ class BlackShark2020Device(BlackSharkDevice):
                 self.host_equalizer.apply_enhancement(request.get("direction"), request.get("name"), request)
             except HidError as error:
                 raise DeviceError(str(error)) from error
+
+    def audio_profile_snapshot(self, new=False) -> dict:
+        """Only applied audio settings, independent of battery, timer and tests."""
+        with self._lock:
+            self._status()
+            try:
+                audio = {}
+                if self.playback is not None:
+                    audio["playback_volume"] = self.playback.get_level()
+                if self.microphone is not None:
+                    audio["microphone_volume"] = self.microphone.get_level()
+                enabled, level = (False, protocol.SIDETONE_DEFAULT) if new else self._sidetone_setting()
+                audio["sidetone"] = {"enabled": enabled, "level": level}
+                if self.host_equalizer is not None:
+                    equalizers = {}
+                    for direction in equalizer_apo.PRESETS:
+                        settings = self.host_equalizer.profile_state(direction)
+                        if settings is not None:
+                            equalizers[direction] = (equalizer_apo.profile_settings(direction, equalizer_apo.default_settings())
+                                                     if new else settings)
+                    if equalizers:
+                        audio["equalizers"] = equalizers
+                return audio
+            except (HidError, OSError) as error:
+                raise DeviceError(str(error)) from error
+
+    def audio_profile_patch(self, method, args, kwargs) -> dict:
+        """Read only the setting the user successfully changed, for the active profile."""
+        with self._lock:
+            try:
+                if method == "set_playback_volume":
+                    return {"playback_volume": self.playback.get_level()}
+                if method == "set_microphone_volume":
+                    return {"microphone_volume": self.microphone.get_level()}
+                if method in ("set_sidetone", "set_sidetone_level"):
+                    enabled, level = self._sidetone_setting()
+                    return {"sidetone": {"enabled": enabled, "level": level}}
+                request = args[0] if args else kwargs["request"]
+                direction = request["direction"]
+                settings = self.host_equalizer.profile_state(direction)
+                if settings is not None:
+                    return {"equalizers": {direction: settings}}
+                raise HidError("The equalizer endpoint became unavailable")
+            except (HidError, OSError) as error:
+                raise DeviceError(str(error)) from error
+
+    def apply_audio_profile(self, audio: dict) -> None:
+        """Preflight a complete profile and restore the old settings on failure."""
+        if not isinstance(audio, dict) or set(audio) - {"playback_volume", "microphone_volume", "sidetone", "equalizers"}:
+            raise DeviceError("Invalid headset audio profile")
+        with self._lock:
+            self._status()
+            previous = self.audio_profile_snapshot()
+            operations = []
+            try:
+                # Apply complete APO directions before changing hardware
+                # gain, with the playback volume written last.
+                equalizers = audio.get("equalizers", {})
+                if not isinstance(equalizers, dict):
+                    raise HidError("Invalid profile equalizers")
+                for direction, settings in equalizers.items():
+                    if self.host_equalizer is None or direction not in equalizer_apo.PRESETS:
+                        raise HidError("Unknown or unavailable profile equalizer")
+                    old = previous.get("equalizers", {}).get(direction)
+                    if old is None:
+                        raise HidError("The profile's equalizer endpoint is unavailable")
+                    desired = equalizer_apo.profile_settings(direction, settings)
+                    self.host_equalizer.prepare_profile(direction, desired)
+                    if desired != old:
+                        operations.append((lambda value, name=direction: self.host_equalizer.apply_profile(name, value),
+                                           desired, old))
+                if "sidetone" in audio:
+                    sidetone = audio["sidetone"]
+                    if (not isinstance(sidetone, dict) or type(sidetone.get("enabled")) is not bool
+                            or type(sidetone.get("level")) is not int
+                            or not 0 <= sidetone["level"] <= protocol.SIDETONE_MAX
+                            or sidetone["enabled"] and sidetone["level"] == 0):
+                        raise HidError("Invalid profile sidetone")
+                    desired = {"enabled": sidetone["enabled"], "level": sidetone["level"]}
+                    if desired != previous["sidetone"]:
+                        operations.append((lambda value: self._set_sidetone(value["enabled"], value["level"]),
+                                           desired, previous["sidetone"]))
+                for key, setter in (("microphone_volume", self.set_microphone_volume),
+                                    ("playback_volume", self.set_playback_volume)):
+                    if key not in audio:
+                        continue
+                    value = audio[key]
+                    if type(value) is not int or not 0 <= value <= 100 or key not in previous:
+                        raise HidError("Invalid or unavailable profile " + key.replace("_", " "))
+                    if value != previous[key]:
+                        operations.append((setter, value, previous[key]))
+            except (HidError, OSError) as error:
+                raise DeviceError(str(error)) from error
+            if operations and self.microphone_test is not None:
+                self.microphone_test.clear()
+            attempted = []
+            try:
+                for setter, desired, old in operations:
+                    attempted.append((setter, old))
+                    setter(desired)
+            except (HidError, OSError, DeviceError, NotSupported) as error:
+                failed = []
+                for setter, old in reversed(attempted):
+                    try:
+                        setter(old)
+                    except (HidError, OSError, DeviceError, NotSupported) as rollback_error:
+                        failed.append(str(rollback_error))
+                if failed:
+                    raise AudioProfileRollbackError("Audio profile failed and could not be fully restored: "
+                                                    + str(error) + "; " + "; ".join(failed)) from error
+                raise DeviceError("Audio profile could not be applied. Previous audio settings restored: "
+                                  + str(error)) from error
 
     def set_playback_volume(self, level: int) -> None:
         level = int(level)

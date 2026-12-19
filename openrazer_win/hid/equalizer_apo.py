@@ -89,6 +89,18 @@ def validate(direction: str, settings: dict) -> dict:
     return {"enabled": settings["enabled"], "preset": preset, "bands": list(bands)}
 
 
+def profile_settings(direction: str, settings: dict) -> dict:
+    """Portable EQ/effect settings, without endpoint IDs or installation state."""
+    eq = validate(direction, settings)
+    effects = default_enhancements(direction)
+    requested = settings.get("enhancements", {})
+    if not isinstance(requested, dict):
+        raise HidError("Invalid audio profile enhancements")
+    for name, value in requested.items():
+        effects[name] = validate_enhancement(direction, name, value)
+    return dict(eq, enhancements=effects)
+
+
 def endpoint_guid(endpoint_id: str) -> str:
     return "{" + str(uuid.UUID(endpoint_id.rsplit(".", 1)[-1].strip("{}"))) + "}"
 
@@ -306,6 +318,50 @@ class EqualizerApo:
         return dict(state, status=availability, enhancements=effects,
                     dynamics_ready=self.dynamics_ready(), noise_ready=self.noise_ready())
 
+    def profile_state(self, direction):
+        """Read the actual managed profile settings, or None if APO is unavailable.
+
+        A damaged managed file is an error rather than a default curve that
+        would silently replace the user's saved profile.
+        """
+        availability, location = self._location(direction)
+        if availability != "ready":
+            return None
+        main, managed, guid = location
+        try:
+            if managed.exists() and self._included(main.read_bytes(), managed):
+                stored_guid, settings = _read_managed(direction, managed.read_bytes())
+                if stored_guid == guid:
+                    return profile_settings(direction, settings)
+        except OSError as error:
+            raise HidError("Could not read the Equalizer APO profile: " + str(error)) from error
+        return profile_settings(direction, default_settings())
+
+    def prepare_profile(self, direction, settings):
+        """Validate all controls and prerequisites before any profile writes."""
+        state = profile_settings(direction, settings)
+        availability, location = self._location(direction)
+        if availability != "ready":
+            raise HidError("Attach Equalizer APO to the headset endpoint before applying this profile")
+        main, managed, _ = location
+        self._included(main.read_bytes(), managed)
+        if managed.exists():
+            _read_managed(direction, managed.read_bytes())
+        effects = state["enhancements"]
+        if effects.get("noise_suppression", {}).get("enabled") and not self.noise_ready():
+            raise HidError("This profile requires the OpenRazer noise suppression component")
+        if any(effects.get(name, {}).get("enabled") for name in DYNAMICS):
+            if not self.dynamics_ready():
+                raise HidError("This profile requires the OpenRazer dynamics component")
+            if self.noise_ready():
+                state["dynamics_version"] = 2
+        return state
+
+    def apply_profile(self, direction, settings):
+        # A complete direction is one managed file and one APO reload, not
+        # a succession of independent EQ and enhancement edits.
+        self._apply(direction, complete=self.prepare_profile(direction, settings))
+
     def apply(self, direction, settings):
         settings = validate(direction, settings)
         self._apply(direction, eq=settings)
@@ -318,7 +374,7 @@ class EqualizerApo:
             raise HidError("Install the OpenRazer dynamics component first")
         self._apply(direction, enhancement=(name, setting))
 
-    def _apply(self, direction, eq=None, enhancement=None):
+    def _apply(self, direction, eq=None, enhancement=None, complete=None):
         availability, location = self._location(direction)
         if availability != "ready":
             raise HidError("Install Equalizer APO and attach it to the headset endpoint first")
@@ -329,6 +385,8 @@ class EqualizerApo:
             if old is not None and not old.startswith(HEADER):
                 raise HidError("The managed equalizer filename is already in use")
             current = _read_managed(direction, old)[1] if old is not None else default_settings()
+            if complete is not None:
+                current = complete
             if eq is not None:
                 current.update(eq)
             if enhancement is not None:

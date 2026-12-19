@@ -617,6 +617,8 @@ The microphone **Noise suppression** control uses the version 2 OpenRazer Dynami
 
 The **Sound** tab also provides a user-initiated microphone test. Record for up to ten seconds through the matching Windows capture endpoint, view the level and listen to the result through the headset. The temporary clip stays in daemon memory, is cleared on leaving the test panel, and expires after two minutes. No test audio is sent over RPC or saved to disk.
 
+Studio’s Profiles tab saves and switches local audio profiles for the receiver, including Windows output and microphone levels, the last requested sidetone, both equalizers and enhancements. The first profile captures the applied settings; further new profiles keep the levels and start with flat, disabled EQ and effects and sidetone off. Duplicate a profile to retain its settings. Changes applied in Studio update the active profile. Profiles can also be linked to foreground applications. See [audio support and limitations](docs/blackshark-2020-audio.md).
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its

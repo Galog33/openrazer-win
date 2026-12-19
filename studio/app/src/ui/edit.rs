@@ -208,6 +208,7 @@ pub struct DeviceEdit {
     pub idle_minutes: Option<f32>,
     pub low_battery: Option<f32>,
     pub audio: AudioEdit,
+    pub audio_profile_revision: u64,
     generation: u64,
     detail_seen: bool,
     touched: Option<Instant>,
@@ -225,18 +226,25 @@ impl DeviceEdit {
 
     pub fn refresh(&mut self, device: &Device, detail: &Detail, snap: &Snapshot) {
         let Some(caps) = detail.caps.as_ref() else { return };
+        let switched = self.audio_profile_revision != detail.audio_profile_revision;
+        if switched {
+            self.audio_profile_revision = detail.audio_profile_revision;
+            self.touched = None;
+        }
         // The headset is the one holding these, and it can be used without Studio.
         if let Some(audio) = detail.audio.as_ref().filter(|_| !self.recently_touched()) {
             let mut fresh = AudioEdit::read(audio);
             // APO edits are drafts until Apply, so polling must preserve them.
-            for (direction, draft) in &self.audio.host_equalizers {
-                if draft.dirty {
-                    fresh.host_equalizers.insert(direction.clone(), draft.clone());
+            if !switched {
+                for (direction, draft) in &self.audio.host_equalizers {
+                    if draft.dirty {
+                        fresh.host_equalizers.insert(direction.clone(), draft.clone());
+                    }
                 }
-            }
-            for (key, draft) in &self.audio.host_enhancements {
-                if draft.dirty {
-                    fresh.host_enhancements.insert(key.clone(), draft.clone());
+                for (key, draft) in &self.audio.host_enhancements {
+                    if draft.dirty {
+                        fresh.host_enhancements.insert(key.clone(), draft.clone());
+                    }
                 }
             }
             self.audio = fresh;

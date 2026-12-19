@@ -258,11 +258,12 @@ fn sensor(ui: &mut egui::Ui, caps: &serde_json::Value, serial: &str, edit: &mut 
     }
 }
 
-/// A profile is lighting, DPI, polling rate and the keyswitch mode: a device
+/// A profile holds lighting, performance or audio settings: a device
 /// with none of them has nothing to put in one.
 fn keeps_profiles(caps: Option<&serde_json::Value>) -> bool {
     !caps.is_some_and(|c| {
-        c["zones"].as_object().is_some_and(|z| z.is_empty()) && !["dpi", "poll_rate", "keyswitch_optimization"].iter().any(|key| c[*key] == true)
+        c["audio"]["profiles"] != true && c["zones"].as_object().is_some_and(|z| z.is_empty())
+            && !["dpi", "poll_rate", "keyswitch_optimization"].iter().any(|key| c[*key] == true)
     })
 }
 
@@ -820,6 +821,8 @@ pub fn profile_switcher(app: &mut App, ui: &mut egui::Ui, device: &Device, snap:
 
 fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let serial = device.serial.clone();
+    let audio_profiles = snap.details.get(&serial).and_then(|d| d.caps.as_ref())
+        .is_some_and(|caps| caps["audio"]["profiles"] == true);
     let profiles = snap.details.get(&serial).map(|d| d.profiles.clone()).unwrap_or_default();
     let form = &mut app.device_ui;
     if form.creating && has_profile(&profiles, &form.profile_name) {
@@ -834,7 +837,11 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     widgets::columns(ui, 0.4, TWO_COLUMNS, |ui, column| {
         if column == 0 {
             widgets::group(ui, t("New profile"), |g| {
-                g.intro(t("A device's first profile keeps what it has now; later ones start from the default settings, with no button bindings and Snap Tap off. Changes to the active profile, bindings included, are kept as you make them. Up to ten per device."));
+                g.intro(if audio_profiles {
+                    t("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.")
+                } else {
+                    t("A device's first profile keeps what it has now; later ones start from the default settings, with no button bindings and Snap Tap off. Changes to the active profile, bindings included, are kept as you make them. Up to ten per device.")
+                });
                 g.custom(|ui| ui.horizontal(|ui| {
                     let name = app.device_ui.profile_name.trim().to_string();
                     let save_width = 136.0;

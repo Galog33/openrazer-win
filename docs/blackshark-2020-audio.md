@@ -8,8 +8,8 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Output volume with live Windows endpoint readback.
 - [x] Open the Windows volume mixer and sound settings from Studio.
 - [x] Ten-band output equalizer (31, 63, 125, 250 and 500 Hz; 1, 2, 4, 8 and 16 kHz; ±12 dB), with Game, Movie, Music and Custom presets and reset, via Equalizer APO.
-- [ ] Assign output EQ presets to individual games and programs, with foreground application switching.
-- [ ] Save and select local audio profiles.
+- [x] Link saved audio profiles (including output EQ) to games and programs using the existing foreground application switcher. Real-headset application switching still needs a listening test.
+- [x] Save and select local audio profiles.
 
 ## Enhancement
 
@@ -77,6 +77,12 @@ Studio's Sound tab offers Record, Stop recording, Play recording, Stop playback 
 The sample is bounded to 960,000 bytes of mono PCM in daemon memory. Test RPCs carry control requests and progress metadata only, never audio samples, and do not persist or update a profile. Clear, device removal, daemon shutdown or leaving the Studio test panel discards the temporary recording. An independently expiring three-second foreground lease cancels and discards a running operation if the panel stops polling. The finished clip expires automatically two minutes after recording or playback finishes. No files are created for recordings.
 
 The real BlackShark endpoint accepted both 48 kHz mono capture and stereo playback formats with 4,800-frame buffers. A preflight checked that capture had zero pending frames before Start and queued eight silent render frames without starting the stream. Emulator tests cover user-initiated operations, concurrent operation rejection, cancellation, lease renewal/expiry, maximum duration, clip expiration, error cleanup and stereo conversion. Mock WASAPI tests verify packet release, silent capture packets, discontinuity handling, render priming, buffer padding/drain and cancellation before opening an endpoint. Actual user voice recording and listening are pending explicit user initiation.
+
+## Local audio profiles
+
+The Profiles tab and the header profile picker now support the 2020 receiver. The first profile captures applied settings, and later new profiles start with flat, disabled EQ, effects and sidetone off while keeping current playback and microphone levels. Duplicate retains the selected profile's settings. Profiles are stored per receiver in the existing local `profiles.json` store. Applied changes update the active profile. Windows endpoint volume changes are captured when leaving it. The existing Studio application links can assign a complete audio profile to a foreground executable, with an optional default profile when leaving it.
+
+Each profile holds playback and microphone levels, the last successfully requested sidetone setting, and the available managed playback and microphone EQ and enhancement settings. It contains no endpoint GUIDs, recordings, battery readings or sleep timer. An unavailable APO direction may be omitted when saving; a profile that contains that direction requires the endpoint to be ready and any enabled effect's plugin to be installed before switching. Both directions are validated before hardware changes. Errors during the switch attempt restoration of the previous settings, and an unsuccessful restoration clears the active marker. The selected profile name persists locally; no extra sidetone write is added to device reconnection. These features have been verified with an emulated receiver and isolated APO configuration files. Listening and foreground switching on the actual headset remain to be tested.
 
 References:
 

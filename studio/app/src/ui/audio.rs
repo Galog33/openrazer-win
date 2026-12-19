@@ -55,6 +55,10 @@ fn call(serial: &str, method: &str, argument: Value) -> Command {
     Command::Call { serial: serial.into(), method: method.into(), args: vec![argument], zone: None, then: Then::Audio }
 }
 
+fn profile_call(serial: &str, method: &str, argument: Value, revision: u64) -> Command {
+    Command::AudioProfileCall { serial: serial.into(), method: method.into(), argument, revision }
+}
+
 pub fn enhancements_page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let Some(detail) = snap.details.get(&device.serial) else { return };
     let (Some(caps), Some(audio)) = (detail.caps.as_ref(), detail.audio.as_ref()) else {
@@ -92,6 +96,7 @@ fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value,
     };
     let serial = device.serial.clone();
     let edit = app.edits.entry(serial.clone()).or_default();
+    let revision = edit.audio_profile_revision;
     let Some(draft) = edit.audio.host_enhancements.get_mut(&(direction.to_string(), name.to_string())) else { return };
     let ready = state["status"] == "ready";
     let dynamics_ready = match name {
@@ -130,7 +135,7 @@ fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value,
         let request = json!({"direction": direction, "name": name, "enabled": draft.enabled, "strength": draft.strength.round() as i64});
         draft.dirty = false;
         edit.touch();
-        app.send(call(&serial, "set_host_enhancement", request));
+        app.send(profile_call(&serial, "set_host_enhancement", request, revision));
     }
 }
 
@@ -298,6 +303,7 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
     let state = &audio["host_equalizer"][direction];
     let ready = state["status"] == "ready";
     let edit = app.edits.entry(serial.clone()).or_default();
+    let revision = edit.audio_profile_revision;
     let Some(draft) = edit.audio.host_equalizers.get_mut(direction) else { return };
     let Some(presets) = config["presets"][direction].as_object() else { return };
     let Some(frequencies) = config["frequencies"].as_array() else { return };
@@ -381,13 +387,14 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         let request = json!({"direction": direction, "enabled": draft.enabled, "preset": draft.preset, "bands": gains});
         draft.dirty = false;
         edit.touch();
-        app.send(call(&serial, "set_host_equalizer", request));
+        app.send(profile_call(&serial, "set_host_equalizer", request, revision));
     }
 }
 
 fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {
     let serial = device.serial.clone();
     let edit = app.edits.entry(serial.clone()).or_default();
+    let revision = edit.audio_profile_revision;
     let mut changed = false;
     let mut settings = None;
     widgets::group(ui, t("Playback"), |g| {
@@ -412,7 +419,7 @@ fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {
     if changed {
         let level = edit.audio.playback_volume.round() as i64;
         edit.touch();
-        app.debounce(format!("playback-volume:{serial}"), call(&serial, "set_playback_volume", json!(level)), 250);
+        app.debounce(format!("playback-volume:{serial}"), profile_call(&serial, "set_playback_volume", json!(level), revision), 250);
     }
     if settings.is_some_and(|mixer| !crate::shell::open_audio_settings(mixer)) {
         app.toast(t("Could not open Windows sound settings."), true);
@@ -424,6 +431,7 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
     let mut send: Vec<Command> = Vec::new();
     let mut later: Vec<(String, Command)> = Vec::new();
     let edit = app.edits.entry(serial.clone()).or_default();
+    let revision = edit.audio_profile_revision;
     // A headset with nothing to set about its microphone still has the rest.
     let has_sidetone = audio["sidetone"].is_boolean();
     let title = if has_sidetone || audio["microphone_muted"].is_boolean() || audio["microphone_noise_cancelling"].is_boolean() { t("Microphone") } else { t("Headset") };
@@ -445,7 +453,7 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
         if caps["audio"]["microphone_volume"] == true && audio["microphone_volume"].is_number() {
             g.field(t("Microphone input level"), t("Adjusts the headset's hardware microphone gain through Windows."), |ui| {
                 if widgets::slider_field(ui, ("microphone-volume", &serial), &mut edit.audio.microphone_volume, 0.0..=100.0, 1.0, 0, "%", 72.0) {
-                    later.push((format!("microphone-volume:{serial}"), call(&serial, "set_microphone_volume", json!(edit.audio.microphone_volume.round() as i64))));
+                    later.push((format!("microphone-volume:{serial}"), profile_call(&serial, "set_microphone_volume", json!(edit.audio.microphone_volume.round() as i64), revision)));
                 }
             });
         }
@@ -453,7 +461,7 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
             let write_only = caps["audio"]["sidetone_readback"] == false;
             let hint = if write_only { t("The headset cannot report its current setting. Controls show the last requested value or the initial default.") } else { t("The microphone played back quietly in the headset, so you do not shout.") };
             if g.switch(t("Hear your own voice"), hint, &mut edit.audio.sidetone) {
-                let command = call(&serial, "set_sidetone", json!(edit.audio.sidetone));
+                let command = profile_call(&serial, "set_sidetone", json!(edit.audio.sidetone), revision);
                 if write_only {
                     // Replace a pending level write so turning it off cannot turn it back on.
                     later.push((format!("sidetone:{serial}"), command));
@@ -468,12 +476,12 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                 if write_only {
                     let button = if edit.audio.sidetone { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
                     if ui.add(button.small().min_width(68.0).enabled(edit.audio.sidetone)).clicked() {
-                        later.push((format!("sidetone:{serial}"), call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))));
+                        later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
                     }
                 }
                 ui.add_enabled_ui(edit.audio.sidetone, |ui| {
                     if widgets::slider_field(ui, ("sidetone", &serial), &mut edit.audio.sidetone_level, 0.0..=top, 1.0, 0, "", 72.0) {
-                        later.push((format!("sidetone:{serial}"), call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))));
+                        later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
                     }
                 });
             });

@@ -132,6 +132,17 @@ class FakeHostEqualizer:
         validated = equalizer_apo.validate_enhancement(direction, name, setting)
         self.enhancements[direction][name] = validated
 
+    def profile_state(self, direction):
+        return equalizer_apo.profile_settings(direction, dict(self.settings[direction], enhancements=self.enhancements[direction]))
+
+    def prepare_profile(self, direction, settings):
+        return equalizer_apo.profile_settings(direction, settings)
+
+    def apply_profile(self, direction, settings):
+        state = self.prepare_profile(direction, settings)
+        self.settings[direction] = equalizer_apo.validate(direction, state)
+        self.enhancements[direction] = state["enhancements"]
+
 
 class FakeMicrophoneTestAudio:
     """A synthetic 1-second mono test clip; never opens an audio endpoint."""
