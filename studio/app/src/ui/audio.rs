@@ -4,7 +4,7 @@
 //! shown separately for devices that expose them.
 
 use super::app::App;
-use crate::settings::GameEqRule;
+use crate::settings::{same_target, target_label, GameEqRule};
 use crate::worker::{Command, Detail, Device, Snapshot, Then};
 use openrazer_studio_core::theme::{self, icon, ACCENT};
 use openrazer_studio_core::widgets::{self, Button};
@@ -256,10 +256,11 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         for rule in rules {
             g.custom(|ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(&rule.exe);
-                    if let Some(preset) = game_eq_picker(ui, ("game-eq-rule", serial, &rule.exe), &rule.preset, presets, state) {
+                    let label = ui.label(target_label(&rule.exe, rule.game.as_ref()));
+                    if let Some(game) = &rule.game { label.on_hover_text(game.path.display().to_string()); }
+                    if let Some(preset) = game_eq_picker(ui, ("game-eq-rule", serial, &rule.exe, &rule.game), &rule.preset, presets, state) {
                         if let Some(bands) = game_eq_bands(presets, state, &preset) {
-                            if let Some(saved) = app.settings.game_eq_rules.iter_mut().find(|saved| saved.serial == *serial && saved.exe == rule.exe) {
+                            if let Some(saved) = app.settings.game_eq_rules.iter_mut().find(|saved| saved.serial == *serial && same_target(&saved.exe, saved.game.as_ref(), &rule.exe, rule.game.as_ref())) {
                                 saved.preset = preset;
                                 saved.bands = bands;
                                 changed = true;
@@ -267,7 +268,7 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
                         }
                     }
                     if ui.add(Button::ghost(t("Unlink")).icon(icon::CLOSE).small()).clicked() {
-                        app.settings.game_eq_rules.retain(|saved| saved.serial != *serial || saved.exe != rule.exe);
+                        app.settings.game_eq_rules.retain(|saved| saved.serial != *serial || !same_target(&saved.exe, saved.game.as_ref(), &rule.exe, rule.game.as_ref()));
                         changed = true;
                     }
                 });
@@ -275,11 +276,21 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         }
         g.intro(t("Custom saves the currently applied output EQ bands for that app."));
         g.custom(|ui| {
+            if ui.add(Button::secondary(t("Game library")).icon(icon::GAME)).clicked() {
+                app.device_ui.eq_library_open = true;
+                app.device_ui.library.open(ui.ctx());
+            }
+            if let Some(game) = &app.device_ui.eq_game {
+                ui.label(widgets::dim(&game.name)).on_hover_text(game.path.display().to_string());
+            }
             ui.horizontal(|ui| {
-                widgets::text_field(ui, &mut app.device_ui.eq_app_name, "game.exe", (ui.available_width() - 112.0).max(80.0));
+                if widgets::text_field(ui, &mut app.device_ui.eq_app_name, "game.exe", (ui.available_width() - 112.0).max(80.0)).changed() {
+                    app.device_ui.eq_game = None;
+                }
                 if ui.add(Button::secondary(t("Browse")).icon(icon::FOLDER).width(100.0)).clicked() {
                     if let Some(path) = rfd::FileDialog::new().add_filter(t("Programs"), &["exe"]).set_title(t("Which app should switch the output EQ?")).pick_file() {
                         app.device_ui.eq_app_name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        app.device_ui.eq_game = None;
                     }
                 }
             });
@@ -288,6 +299,7 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
                     for exe in openrazer_studio_core::process::windowed_apps() {
                         if !exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) && widgets::option(ui, false, &exe).clicked() {
                             app.device_ui.eq_app_name = exe;
+                            app.device_ui.eq_game = None;
                         }
                     }
                 });
@@ -304,8 +316,9 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
                 let valid = exe.ends_with(".exe") && exe.len() > 4 && !exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) && bands.is_some();
                 if ui.add(Button::primary(t("Add")).icon(icon::ADD).small().enabled(valid)).clicked() {
                     if let Some(bands) = bands {
-                        app.settings.game_eq_rules.retain(|rule| rule.serial != *serial || !rule.exe.eq_ignore_ascii_case(&exe));
-                        app.settings.game_eq_rules.push(GameEqRule { exe, serial: serial.clone(), preset: preset.clone(), bands });
+                        let game = app.device_ui.eq_game.take();
+                        app.settings.game_eq_rules.retain(|rule| rule.serial != *serial || !same_target(&rule.exe, rule.game.as_ref(), &exe, game.as_ref()));
+                        app.settings.game_eq_rules.push(GameEqRule { exe, game, serial: serial.clone(), preset: preset.clone(), bands });
                         app.device_ui.eq_app_name.clear();
                         changed = true;
                     }

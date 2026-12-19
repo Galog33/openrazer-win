@@ -2,6 +2,19 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Game library", "Библиотека игр"),
+    ("Search games", "Поиск игр"),
+    ("Refresh", "Обновить"),
+    ("Finding installed games…", "Поиск установленных игр…"),
+    ("Could not scan for games. Try refreshing.", "Не удалось найти игры. Попробуйте обновить список."),
+    ("{} installed games found", "Найдено установленных игр: {}"),
+    ("No installed games found. You can still browse for an executable.", "Установленные игры не найдены. Можно выбрать исполняемый файл вручную."),
+    ("No matching games", "Нет подходящих игр"),
+    ("Select a game to choose its executable.", "Выберите игру, чтобы указать её исполняемый файл."),
+    ("Choose the executable that runs the game, rather than its launcher.", "Выберите исполняемый файл самой игры, а не программы запуска."),
+    ("No executable found", "Исполняемый файл не найден"),
+    ("Use this executable", "Использовать этот файл"),
+    ("Browse for another game", "Выбрать другую игру"),
     ("Output EQ by app", "Эквалайзер выхода по приложениям"),
     ("Switch equalizer by app", "Переключать эквалайзер по приложениям"),
     ("Use a separate output EQ while a linked game or app is in front. Your regular curve returns when you leave it.", "Используйте отдельный эквалайзер выхода, пока привязанная игра или программа на переднем плане. При выходе возвращается основная кривая."),

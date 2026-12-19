@@ -3,7 +3,7 @@
 //! settings of the chosen tab in titled panels.
 
 use super::app::{draw_picture, kind_label, scroll, App};
-use crate::settings::AppRule;
+use crate::settings::{same_target, target_label, AppRule, GameTarget};
 use crate::worker::{Command, Device, Snapshot, Then};
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke};
 use openrazer_studio_core::theme::{self, icon, ACCENT, BORDER, SURFACE_HI, TEXT, TEXT_DIM, TEXT_FAINT};
@@ -81,6 +81,10 @@ pub struct DeviceUi {
     pub app_name: String,
     pub eq_app_name: String,
     pub eq_app_preset: String,
+    pub eq_game: Option<GameTarget>,
+    pub library: super::game_library::Library,
+    pub eq_library_open: bool,
+    profile_library_open: bool,
     apps: Vec<String>,
     /// When the sound page last asked the headset how it stands.
     pub audio_read: Option<std::time::Instant>,
@@ -361,6 +365,12 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             Tab::Lighting => {}
         }
     });
+    if app.device_ui.tab == Tab::Sound && app.device_ui.eq_library_open {
+        if let Some(game) = app.device_ui.library.dialog(ui.ctx(), &mut app.device_ui.eq_library_open) {
+            app.device_ui.eq_app_name = game.exe();
+            app.device_ui.eq_game = Some(game);
+        }
+    }
     link_app_dialog(app, ui);
     rename_profile_dialog(app, ui, snap);
 }
@@ -983,16 +993,16 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
         // The apps that switch to it.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            let linked: Vec<String> = app.settings.app_rules.iter().filter(|r| r.serial == serial && r.profile == name).map(|r| r.exe.clone()).collect();
+            let linked: Vec<AppRule> = app.settings.app_rules.iter().filter(|r| r.serial == serial && r.profile == name).cloned().collect();
             ui.label(widgets::faint(if linked.is_empty() { t("No app linked") } else { t("Linked apps:") }));
-            for exe in &linked {
+            for rule in &linked {
                 Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin { left: 8, right: 2, top: 1, bottom: 1 }).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         widgets::icon(ui, icon::APP, 11.0, TEXT_DIM);
-                        ui.label(RichText::new(exe).size(12.5).color(TEXT));
+                        ui.label(RichText::new(target_label(&rule.exe, rule.game.as_ref())).size(12.5).color(TEXT));
                         if ui.add(IconButton::new(icon::CLOSE, t("Unlink")).size(20.0)).clicked() {
-                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && &r.exe == exe));
+                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && same_target(&r.exe, r.game.as_ref(), &rule.exe, rule.game.as_ref())));
                             app.save_settings();
                         }
                     });
@@ -1015,6 +1025,7 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
             }
             if ui.add(Button::ghost(t("Link an app")).icon(icon::LINK).small()).clicked() {
                 app.device_ui.linking = Some(name.clone());
+                app.device_ui.profile_library_open = false;
                 app.device_ui.apps = openrazer_studio_core::process::windowed_apps();
                 app.device_ui.app_name.clear();
             }
@@ -1086,14 +1097,25 @@ fn rename_profile_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
 fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
     let Some(profile) = app.device_ui.linking.clone() else { return };
     let Some(serial) = app.selected.clone() else { return };
-    let mut chosen: Option<String> = None;
+    let mut chosen: Option<(String, Option<GameTarget>)> = None;
     let mut cancel = false;
     let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
     let modal = egui::Modal::new(egui::Id::new("link-app")).frame(frame).show(ui.ctx(), |ui| {
-        ui.set_width(500.0);
+        ui.set_width(if app.device_ui.profile_library_open { 680.0 } else { 500.0 });
         ui.spacing_mut().item_spacing.y = 10.0;
         ui.label(RichText::new(tf("Link an app to “{}”", &[&profile])).font(theme::bold(17.0)).color(TEXT));
         widgets::help(ui, t("Whenever this app is in front, the profile is applied."));
+        if app.device_ui.profile_library_open {
+            if let Some(game) = app.device_ui.library.picker(ui) {
+                chosen = Some((game.exe(), Some(game)));
+            }
+            if ui.add(Button::secondary(t("Back"))).clicked() { app.device_ui.profile_library_open = false; }
+            return;
+        }
+        if ui.add(Button::secondary(t("Game library")).icon(icon::GAME)).clicked() {
+            app.device_ui.profile_library_open = true;
+            app.device_ui.library.open(ui.ctx());
+        }
         ui.label(RichText::new(t("Apps open now")).font(theme::bold(13.5)).color(TEXT));
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1104,7 +1126,7 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
                 }
                 for exe in apps {
                     if ui.add(Button::secondary(&exe).icon(icon::APP).small()).clicked() {
-                        chosen = Some(exe);
+                        chosen = Some((exe, None));
                     }
                 }
             });
@@ -1114,11 +1136,11 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
             widgets::text_field(ui, &mut app.device_ui.app_name, "game.exe", ui.available_width() - 200.0);
             let name = app.device_ui.app_name.trim().to_lowercase();
             if ui.add(Button::secondary(t("Add")).width(84.0).enabled(!name.is_empty())).clicked() {
-                chosen = Some(name);
+                chosen = Some((name, None));
             }
             if ui.add(Button::secondary(t("Browse")).icon(icon::FOLDER).width(100.0)).clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter(t("Programs"), &["exe"]).set_title(t("Which program switches to this profile?")).pick_file() {
-                    chosen = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+                    chosen = path.file_name().map(|n| (n.to_string_lossy().to_lowercase(), None));
                 }
             }
         });
@@ -1133,14 +1155,16 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
     if modal.should_close() {
         cancel = true;
     }
-    if let Some(exe) = chosen {
+    if let Some((exe, game)) = chosen {
         // One profile per app and device: a new link replaces an old one.
-        app.settings.app_rules.retain(|r| !(r.serial == serial && r.exe.eq_ignore_ascii_case(&exe)));
-        app.settings.app_rules.push(AppRule { exe, serial: serial.clone(), profile });
+        app.settings.app_rules.retain(|r| !(r.serial == serial && same_target(&r.exe, r.game.as_ref(), &exe, game.as_ref())));
+        app.settings.app_rules.push(AppRule { exe, game, serial: serial.clone(), profile });
         app.device_ui.linking = None;
+        app.device_ui.profile_library_open = false;
         app.save_settings();
     } else if cancel {
         app.device_ui.linking = None;
+        app.device_ui.profile_library_open = false;
     }
 }
 

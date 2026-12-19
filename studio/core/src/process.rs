@@ -263,11 +263,9 @@ pub fn stop_everything_in(dir: &Path) -> Vec<String> {
     stuck
 }
 
-/// The executable file name of the app in front, lower-cased: `game.exe`.
-pub fn foreground_exe() -> Option<String> {
-    let pid = win::foreground_pid()?;
-    let path = image_path(pid)?;
-    Some(path.file_name()?.to_string_lossy().to_lowercase())
+/// Full executable path of the app in front, where Windows allows reading it.
+pub fn foreground_path() -> Option<PathBuf> {
+    image_path(win::foreground_pid()?)
 }
 
 /// The executables of the apps with a window on screen, lower-cased and sorted.

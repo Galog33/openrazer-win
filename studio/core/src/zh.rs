@@ -2,6 +2,19 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Game library", "游戏库"),
+    ("Search games", "搜索游戏"),
+    ("Refresh", "刷新"),
+    ("Finding installed games…", "正在查找已安装的游戏…"),
+    ("Could not scan for games. Try refreshing.", "无法扫描游戏。请尝试刷新。"),
+    ("{} installed games found", "找到 {} 个已安装的游戏"),
+    ("No installed games found. You can still browse for an executable.", "未找到已安装的游戏。仍可手动选择可执行文件。"),
+    ("No matching games", "没有匹配的游戏"),
+    ("Select a game to choose its executable.", "选择游戏以指定其可执行文件。"),
+    ("Choose the executable that runs the game, rather than its launcher.", "选择运行游戏本体的可执行文件，而不是启动器。"),
+    ("No executable found", "未找到可执行文件"),
+    ("Use this executable", "使用此可执行文件"),
+    ("Browse for another game", "浏览其他游戏"),
     ("Output EQ by app", "按应用切换输出均衡器"),
     ("Switch equalizer by app", "按应用切换均衡器"),
     ("Use a separate output EQ while a linked game or app is in front. Your regular curve returns when you leave it.", "关联的游戏或应用位于前台时使用独立的输出均衡器。离开后恢复常用曲线。"),

@@ -609,7 +609,9 @@ impl App {
             DaemonState::Running(info) => !snap.devices.is_empty() || info["state"] == "ready",
             _ => snap.start_error.is_some(),
         };
-        let ready = settled && !snap.busy && started.elapsed() > Duration::from_secs(6);
+        let game_capture = spec.split(':').nth(2) == Some("games");
+        let ready = settled && !snap.busy && started.elapsed() > Duration::from_secs(6)
+            && (!game_capture || self.device_ui.library.scan_finished());
         if !requested {
             let parts: Vec<&str> = spec.split(':').collect();
             let page = match parts.first().copied().unwrap_or("home") {
@@ -643,7 +645,21 @@ impl App {
                 self.device_ui.tab = Tab::Lighting;
                 self.lighting.studio = parts.get(2) == Some(&"studio");
             } else if let (Page::Device, Some(sub)) = (page, parts.get(2)) {
-                self.device_ui.tab = Tab::from_name(sub);
+                if *sub == "games" {
+                    self.device_ui.tab = Tab::Sound;
+                    if !self.device_ui.eq_library_open {
+                        self.device_ui.eq_library_open = true;
+                        self.device_ui.library.open(ctx);
+                    }
+                    if let Some(query) = parts.get(3) {
+                        if self.device_ui.library.preview_selection(query) {
+                            ctx.request_repaint();
+                            return;
+                        }
+                    }
+                } else {
+                    self.device_ui.tab = Tab::from_name(sub);
+                }
             }
             if ready {
                 if let Some(capture) = self.capture.as_mut() {

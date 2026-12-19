@@ -8,12 +8,40 @@ use openrazer_studio_core::widgets::Look;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// A library selection identifies the actual executable, even when two games
+/// use the same file name. Old/manual rules still match by file name alone.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct GameTarget {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl GameTarget {
+    pub fn exe(&self) -> String {
+        self.path.file_name().unwrap_or_default().to_string_lossy().to_lowercase()
+    }
+}
+
+pub fn same_target(exe: &str, game: Option<&GameTarget>, other_exe: &str, other_game: Option<&GameTarget>) -> bool {
+    match (game, other_game) {
+        (Some(a), Some(b)) => openrazer_studio_core::games::path_key(&a.path) == openrazer_studio_core::games::path_key(&b.path),
+        (None, None) => exe.eq_ignore_ascii_case(other_exe),
+        _ => false,
+    }
+}
+
+pub fn target_label(exe: &str, game: Option<&GameTarget>) -> String {
+    game.map_or_else(|| exe.to_owned(), |g| format!("{} ({exe})", g.name))
+}
 
 /// "When `exe` is in front, `serial` shows `profile`."
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AppRule {
     pub exe: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameTarget>,
     pub serial: String,
     pub profile: String,
 }
@@ -23,6 +51,8 @@ pub struct AppRule {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct GameEqRule {
     pub exe: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameTarget>,
     pub serial: String,
     pub preset: String,
     pub bands: Vec<i64>,
@@ -179,17 +209,23 @@ impl Settings {
     }
 
     /// The independent playback EQ to use while this application is in front.
-    pub fn game_eq_for(&self, exe: &str, serial: &str) -> Option<&GameEqRule> {
+    pub fn game_eq_for(&self, exe: &str, path: Option<&Path>, serial: &str) -> Option<&GameEqRule> {
         if !self.playback_eq_auto_switch || exe.eq_ignore_ascii_case(openrazer_studio_core::install::APP_EXE) {
             return None;
         }
-        self.game_eq_rules.iter().find(|r| r.exe.eq_ignore_ascii_case(exe) && r.serial == serial)
+        self.game_eq_rules.iter().find(|r| r.serial == serial && path_matches(r.game.as_ref(), path))
+            .or_else(|| self.game_eq_rules.iter().find(|r| r.game.is_none() && r.exe.eq_ignore_ascii_case(exe) && r.serial == serial))
     }
 
     /// The profile `serial` should show while `exe` is in front, if any.
-    pub fn rule_for(&self, exe: &str, serial: &str) -> Option<&AppRule> {
-        self.app_rules.iter().find(|r| r.exe.eq_ignore_ascii_case(exe) && r.serial == serial)
+    pub fn rule_for(&self, exe: &str, path: Option<&Path>, serial: &str) -> Option<&AppRule> {
+        self.app_rules.iter().find(|r| r.serial == serial && path_matches(r.game.as_ref(), path))
+            .or_else(|| self.app_rules.iter().find(|r| r.game.is_none() && r.exe.eq_ignore_ascii_case(exe) && r.serial == serial))
     }
+}
+
+fn path_matches(game: Option<&GameTarget>, path: Option<&Path>) -> bool {
+    game.zip(path).is_some_and(|(game, path)| openrazer_studio_core::games::path_key(&game.path) == openrazer_studio_core::games::path_key(path))
 }
 
 #[cfg(test)]
@@ -199,21 +235,36 @@ mod tests {
     #[test]
     fn renaming_preserves_default_and_app_links_for_the_matching_device() {
         let mut settings = Settings { app_rules: vec![
-            AppRule { exe: "game.exe".into(), serial: "headset".into(), profile: "Music".into() },
-            AppRule { exe: "player.exe".into(), serial: "headset".into(), profile: "MUSIC".into() },
-            AppRule { exe: "game.exe".into(), serial: "keyboard".into(), profile: "Music".into() },
-            AppRule { exe: "other.exe".into(), serial: "headset".into(), profile: "Other".into() },
+            AppRule { exe: "game.exe".into(), game: None, serial: "headset".into(), profile: "Music".into() },
+            AppRule { exe: "player.exe".into(), game: None, serial: "headset".into(), profile: "MUSIC".into() },
+            AppRule { exe: "game.exe".into(), game: None, serial: "keyboard".into(), profile: "Music".into() },
+            AppRule { exe: "other.exe".into(), game: None, serial: "headset".into(), profile: "Other".into() },
         ], ..Settings::default() };
         settings.default_profiles.insert("headset".into(), "Music".into());
         settings.default_profiles.insert("keyboard".into(), "Music".into());
         assert!(settings.rename_profile_links("headset", "Music", "New name"));
-        assert_eq!(settings.rule_for("game.exe", "headset").unwrap().profile, "New name");
-        assert_eq!(settings.rule_for("player.exe", "headset").unwrap().profile, "New name");
-        assert_eq!(settings.rule_for("game.exe", "keyboard").unwrap().profile, "Music");
-        assert_eq!(settings.rule_for("other.exe", "headset").unwrap().profile, "Other");
+        assert_eq!(settings.rule_for("game.exe", None, "headset").unwrap().profile, "New name");
+        assert_eq!(settings.rule_for("player.exe", None, "headset").unwrap().profile, "New name");
+        assert_eq!(settings.rule_for("game.exe", None, "keyboard").unwrap().profile, "Music");
+        assert_eq!(settings.rule_for("other.exe", None, "headset").unwrap().profile, "Other");
         assert_eq!(settings.default_profiles["headset"], "New name");
         assert_eq!(settings.default_profiles["keyboard"], "Music");
         assert!(!settings.rename_profile_links("headset", "Music", "New name"));
+    }
+
+    #[test]
+    fn library_rules_match_exact_paths_before_legacy_names() {
+        let mut settings: Settings = serde_json::from_str(r#"{"app_rules":[{"exe":"game.exe","serial":"h","profile":"Old"}]}"#).unwrap();
+        let target = GameTarget { name: "Game".into(), path: PathBuf::from(r"D:\Games\One\game.exe") };
+        settings.app_rules.push(AppRule { exe: "game.exe".into(), game: Some(target.clone()), serial: "h".into(), profile: "One".into() });
+        settings.game_eq_rules.push(GameEqRule { exe: "game.exe".into(), game: Some(target), serial: "h".into(), preset: "game".into(), bands: vec![0;10] });
+        assert_eq!(settings.rule_for("game.exe", Some(Path::new(r"d:\games\ONE\GAME.exe")), "h").unwrap().profile, "One");
+        assert_eq!(settings.rule_for("game.exe", Some(Path::new(r"D:\Games\Two\game.exe")), "h").unwrap().profile, "Old");
+        assert!(settings.game_eq_for("game.exe", Some(Path::new(r"D:\Games\Two\game.exe")), "h").is_none());
+        assert!(settings.game_eq_for("game.exe", Some(Path::new(r"D:\Games\One\game.exe")), "h").is_some());
+        let restored: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(restored.app_rules, settings.app_rules);
+        assert_eq!(restored.game_eq_rules, settings.game_eq_rules);
     }
 
     #[test]

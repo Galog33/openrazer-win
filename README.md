@@ -623,6 +623,8 @@ Audio profiles can be renamed while retaining their linked apps and default stat
 
 The Sound tab can link an independent playback EQ to a game or application. Studio applies that curve only while the matching executable is in the foreground, restoring the saved output EQ when leaving it. The normal audio profile, microphone, levels, sidetone and enhancements retain their own settings. The Custom option captures the currently applied base EQ bands.
 
+Open **Game library** from the Sound tab or when linking a profile. Studio discovers installed titles from Steam libraries (including other drives), Epic's local manifests and available Windows game installation records for GOG, Ubisoft, EA, Battle.net, Riot and Wargaming. Search by title, launcher or executable and select the actual game program. Steam covers already cached locally are shown where available. Library links match the full executable path. Old file-name links and manual selection remain supported. Discovery reads local metadata and game directories in the background without launching games or downloading artwork.
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its
