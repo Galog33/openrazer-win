@@ -246,6 +246,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("The mute button on the headset decides this.", "这由耳机上的静音按钮决定。"),
     ("Hear your own voice", "听到自己的声音"),
     ("The microphone played back quietly in the headset, so you do not shout.", "麦克风会以较低音量在耳机中回放，免得你说话太大声。"),
+    ("The headset cannot report its current setting. Controls show the last requested value or the initial default.", "耳机无法报告当前设置。控件显示上次请求的数值或初始默认值。"),
     ("Level", "音量"),
     ("Do not disturb", "免打扰"),
     ("Silences Bluetooth calls while you are on the 2.4 GHz receiver.", "使用 2.4 GHz 接收器时，蓝牙通话将静音。"),

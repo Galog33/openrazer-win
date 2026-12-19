@@ -166,7 +166,7 @@ def checks_for(device: RazerDevice) -> list:
         checks.append(('audio', lambda: (
             # A headset whose sidetone goes up to nothing has none to set.
             device.set_sidetone_level(sidetone) if sidetone else None,
-            device.set_equalizer_preset('game'),
+            device.set_equalizer_preset('game') if caps['audio'].get('equalizer_presets') else None,
             device.get_audio())))
     if caps['custom_frame']:
         rows, columns = caps['matrix_dimensions'] or (1, 1)

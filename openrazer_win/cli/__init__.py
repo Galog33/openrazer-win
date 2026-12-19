@@ -1018,13 +1018,16 @@ def _show_headset(device) -> None:
     if 'microphone_muted' in audio:
         print('  microphone  {0}'.format('muted' if audio['microphone_muted'] else 'on'))
     if 'sidetone' in audio:
-        print('  sidetone    {0}'.format(
-            'level {0}'.format(audio['sidetone_level']) if audio['sidetone'] else 'off'))
-    print('  equalizer   {0}'.format(
-        audio['equalizer_preset'] if audio.get('equalizer', True) else 'off'))
-    per_preset = device.capabilities['audio'].get('equalizer_curve_per_preset')
-    print('  {0}   {1}'.format('its curve' if per_preset else 'custom EQ',
-                             ' '.join(str(g) for g in audio['equalizer_bands'])))
+        value = 'level {0}'.format(audio['sidetone_level']) if audio['sidetone'] else 'off'
+        if device.capabilities['audio'].get('sidetone_readback') is False:
+            value += ' (last requested value or initial default)'
+        print('  sidetone    {0}'.format(value))
+    if 'equalizer_preset' in audio:
+        print('  equalizer   {0}'.format(
+            audio['equalizer_preset'] if audio.get('equalizer', True) else 'off'))
+        per_preset = device.capabilities['audio'].get('equalizer_curve_per_preset')
+        print('  {0}   {1}'.format('its curve' if per_preset else 'custom EQ',
+                                 ' '.join(str(g) for g in audio['equalizer_bands'])))
     for key, label in (('do_not_disturb', 'do not disturb'),
                        ('microphone_noise_cancelling', 'noise cancelling'),
                        ('power_saving', 'power saving')):
@@ -1049,6 +1052,8 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
         if setting == 'sidetone':
             if value not in ('on', 'off'):
                 device.set_sidetone_level(int(value))
+                if device.capabilities['audio'].get('sidetone_readback') is False:
+                    return
                 value = 'on'
             device.set_sidetone(_on_off(value))
         elif setting == 'eq':

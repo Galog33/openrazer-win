@@ -1,8 +1,8 @@
-"""Battery and power saving on the original BlackShark V2 Pro receiver."""
+"""Battery, power saving and sidetone on the original BlackShark V2 Pro receiver."""
 from __future__ import annotations
 
 import time
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from ..devices.recipes import NotSupported
 from ..hid.base import HidError
@@ -13,6 +13,7 @@ from .device import DeviceError
 # Both battery RPCs read the same status report. Cache it briefly so the UI
 # does not issue duplicate USB transactions for level and charging.
 CACHE_SECONDS = 5.0
+Status = TypeVar("Status")
 
 
 class BlackShark2020Device(BlackSharkDevice):
@@ -33,10 +34,14 @@ class BlackShark2020Device(BlackSharkDevice):
     def capabilities(self) -> dict:
         if self._capabilities is None:
             caps = dict(super().capabilities())
-            caps.pop("audio", None)
             caps.update(protocol="blackshark-2020", idle_time=True,
                         idle_time_max=protocol.IDLE_CHOICES[-1],
-                        idle_time_choices=list(protocol.IDLE_CHOICES))
+                        idle_time_choices=list(protocol.IDLE_CHOICES),
+                        audio={"sidetone_max": protocol.SIDETONE_MAX,
+                               "sidetone_readback": False,
+                               "equalizer_presets": [],
+                               "equalizer_frequencies": [],
+                               "dongle_led_modes": []})
             caps["transport"]["wait_us"] = int(self.channel.wait * 1_000_000)
             self._capabilities = caps
         return self._capabilities
@@ -47,7 +52,57 @@ class BlackShark2020Device(BlackSharkDevice):
         raise NotSupported("This command is not documented for this receiver")
 
     def get_audio(self) -> dict:
-        raise NotSupported("Audio settings are not documented for this receiver")
+        with self._lock:
+            if not self.is_headset_connected():
+                return {"connected": False}
+            enabled, level = self._sidetone_setting()
+            return {"connected": True, "sidetone": enabled, "sidetone_level": level}
+
+    def _sidetone_setting(self) -> tuple:
+        saved = self.persistence.get_device_value(self.serial, "sidetone_2020", {})
+        if isinstance(saved, dict):
+            enabled, level = saved.get("enabled"), saved.get("level")
+            if isinstance(enabled, bool) and type(level) is int and 0 <= level <= protocol.SIDETONE_MAX:
+                return enabled and level > 0, level
+        return False, protocol.SIDETONE_DEFAULT
+
+    def _set_sidetone(self, enabled: bool, level: int) -> None:
+        self._status()
+        try:
+            self.channel.send(protocol.sidetone_write(level if enabled else 0))
+        except (HidError, OSError) as error:
+            raise DeviceError(str(error)) from error
+        # The receiver does not return a sidetone setting in its GET_FEATURE
+        # response. Keep only the last successful request; never replay it on scan.
+        self.persistence.set_device_value(self.serial, "sidetone_2020", {
+            "enabled": enabled, "level": level,
+        })
+
+    def set_sidetone(self, enabled: bool) -> None:
+        with self._lock:
+            _, level = self._sidetone_setting()
+            self._set_sidetone(bool(enabled), level or protocol.SIDETONE_DEFAULT)
+
+    def set_sidetone_level(self, level: int) -> None:
+        level = int(level)
+        if not 0 <= level <= protocol.SIDETONE_MAX:
+            raise DeviceError("Sidetone level must be between 0 and 100")
+        with self._lock:
+            self._set_sidetone(level > 0, level)
+
+    def _read_reply(self, request: bytes, parse: Callable[[bytes], Optional[Status]]) -> Optional[Status]:
+        # Another controller, such as Synapse, may replace the receiver's
+        # pending report. A fresh query can recover from that stale reply.
+        try:
+            for _ in range(2):
+                reply = self.channel.exchange(request, accept=lambda data: parse(data) is not None,
+                                              max_reads=protocol.MAX_READS)
+                status = parse(reply)
+                if status is not None:
+                    return status
+        except (HidError, OSError) as error:
+            raise DeviceError(str(error)) from error
+        return None
 
     def _status(self) -> protocol.BatteryStatus:
         with self._lock:
@@ -55,14 +110,7 @@ class BlackShark2020Device(BlackSharkDevice):
             if now - self._battery_at >= CACHE_SECONDS or not self._battery_at:
                 self._battery = None
                 try:
-                    report = self.channel.exchange(
-                        protocol.battery_request(),
-                        accept=lambda data: protocol.battery_reply(data) is not None,
-                        max_reads=protocol.MAX_READS,
-                    )
-                    self._battery = protocol.battery_reply(report)
-                except (HidError, OSError) as error:
-                    raise DeviceError(str(error)) from error
+                    self._battery = self._read_reply(protocol.battery_request(), protocol.battery_reply)
                 finally:
                     self._battery_at = time.monotonic()
             if self._battery is None or not self._battery.millivolts:
@@ -89,15 +137,7 @@ class BlackShark2020Device(BlackSharkDevice):
         return True
 
     def _idle_status(self) -> protocol.IdleStatus:
-        try:
-            report = self.channel.exchange(
-                protocol.idle_request(),
-                accept=lambda data: protocol.idle_reply(data) is not None,
-                max_reads=protocol.MAX_READS,
-            )
-        except (HidError, OSError) as error:
-            raise DeviceError(str(error)) from error
-        status = protocol.idle_reply(report)
+        status = self._read_reply(protocol.idle_request(), protocol.idle_reply)
         if status is None:
             raise DeviceError("No valid sleep timer reply from the receiver")
         return status

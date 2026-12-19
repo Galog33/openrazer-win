@@ -121,8 +121,16 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
             });
         }
         if has_sidetone {
-            if g.switch(t("Hear your own voice"), t("The microphone played back quietly in the headset, so you do not shout."), &mut edit.audio.sidetone) {
-                send.push(call(&serial, "set_sidetone", json!(edit.audio.sidetone)));
+            let write_only = caps["audio"]["sidetone_readback"] == false;
+            let hint = if write_only { t("The headset cannot report its current setting. Controls show the last requested value or the initial default.") } else { t("The microphone played back quietly in the headset, so you do not shout.") };
+            if g.switch(t("Hear your own voice"), hint, &mut edit.audio.sidetone) {
+                let command = call(&serial, "set_sidetone", json!(edit.audio.sidetone));
+                if write_only {
+                    // Replace a pending level write so turning it off cannot turn it back on.
+                    later.push((format!("sidetone:{serial}"), command));
+                } else {
+                    send.push(command);
+                }
             }
             let top = caps["audio"]["sidetone_max"].as_f64().unwrap_or(15.0);
             g.field(t("Level"), "", |ui| {
@@ -131,6 +139,14 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                         later.push((format!("sidetone:{serial}"), call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))));
                     }
                 });
+                if write_only && ui.add(Button::primary(t("Apply")).small()).clicked() {
+                    let command = if edit.audio.sidetone {
+                        call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64))
+                    } else {
+                        call(&serial, "set_sidetone", json!(false))
+                    };
+                    later.push((format!("sidetone:{serial}"), command));
+                }
             });
         }
         if audio["microphone_noise_cancelling"].is_boolean() && g.switch(t("Noise cancelling"), t("Takes background noise out of what the microphone picks up."), &mut edit.audio.noise_cancelling) {

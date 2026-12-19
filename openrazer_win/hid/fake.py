@@ -112,6 +112,7 @@ class FakeBlackShark2020:
         self.idle_seconds = 900
         self.ignore_idle_writes = 0
         self._idle_reply = None
+        self.sidetone_gain = 0xc0
 
     def set_feature(self, data: bytes) -> None:
         if data == blackshark_2020.battery_request():
@@ -131,6 +132,10 @@ class FakeBlackShark2020:
             else:
                 self.idle_enabled = bool(data[9])
                 self.idle_seconds = seconds
+        elif (len(data) == 64 and data.startswith(bytes.fromhex('ff 0a 00 ff 04 0e f1 05 01 04 00'))
+              and 0xc0 <= data[11] <= 0xee and not any(data[12:])):
+            self.sidetone_gain = data[11]
+            # The write leaves the previous feature reply untouched.
         else:
             raise HidError('unexpected BlackShark 2020 feature report')
         self.requested = True

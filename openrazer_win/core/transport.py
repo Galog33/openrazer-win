@@ -453,10 +453,8 @@ class FeatureChannel:
         """Send once, then read until the reply is accepted or the read limit is reached."""
         with self._lock:
             try:
-                if self._handle is None:
-                    self._handle = self._backend.open(self.info)
                 length = self.info.feature_length
-                self._handle.send_feature_report(report.ljust(length, b'\x00'))
+                self._send(report)
                 for _ in range(max(1, max_reads)):
                     time.sleep(self.wait)
                     reply = self._handle.get_feature_report(length, report[0])
@@ -465,6 +463,20 @@ class FeatureChannel:
                 return reply
             except (HidError, OSError):
                 # The receiver was pulled out, say.  Start afresh next time.
+                self._close()
+                raise
+
+    def _send(self, report: bytes) -> None:
+        if self._handle is None:
+            self._handle = self._backend.open(self.info)
+        self._handle.send_feature_report(report.ljust(self.info.feature_length, b'\x00'))
+
+    def send(self, report: bytes) -> None:
+        """Send a feature report that has no documented device reply."""
+        with self._lock:
+            try:
+                self._send(report)
+            except (HidError, OSError):
                 self._close()
                 raise
 

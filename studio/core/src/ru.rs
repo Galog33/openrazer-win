@@ -255,6 +255,7 @@ pub const RU: &[(&str, &str)] = &[
     ("The mute button on the headset decides this.", "Это решает кнопка на гарнитуре."),
     ("Hear your own voice", "Слышать свой голос"),
     ("The microphone played back quietly in the headset, so you do not shout.", "Микрофон негромко звучит в гарнитуре, чтобы не приходилось кричать."),
+    ("The headset cannot report its current setting. Controls show the last requested value or the initial default.", "Гарнитура не сообщает текущую настройку. Показано последнее заданное значение или исходное значение по умолчанию."),
     ("Level", "Уровень"),
     ("Do not disturb", "Не беспокоить"),
     ("Silences Bluetooth calls while you are on the 2.4 GHz receiver.", "Глушит звонки по Bluetooth, пока вы на приёмнике 2,4 ГГц."),

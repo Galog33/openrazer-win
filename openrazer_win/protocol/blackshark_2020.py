@@ -1,4 +1,4 @@
-"""Battery and sleep timer for the BlackShark V2 Pro (2020), receiver 1532:0528.
+"""Power and sidetone for the BlackShark V2 Pro (2020), receiver 1532:0528.
 
 The request is documented in openrazer/openrazer#1280 (comment 1094116217).
 The reply layout and charging-state limitations are corroborated by
@@ -29,6 +29,12 @@ _IDLE_REQUEST = bytes.fromhex("ff 0a 00 fd 04 12 f1 02 41")
 _IDLE_REPLY = bytes.fromhex("ff 0c 05 fe 12 04 1f 05 41")
 _IDLE_WRITE = bytes.fromhex("ff 0a 00 ff 04 12 f1 05 41")
 IDLE_CHOICES = (0, 900, 1800, 2700, 3600)
+SIDETONE_MAX = 100
+SIDETONE_DEFAULT = 50
+# Windows USBPcap captures of Synapse 4 changing the receiver's sidetone:
+# 0/Off=0xc0, 1=0xc1, 5=0xc3, 10=0xc5, 25=0xcc, 50=0xd7,
+# 75=0xe3, 90=0xea, 100=0xee. Synapse sends a single write without a GET.
+_SIDETONE_WRITE = bytes.fromhex("ff 0a 00 ff 04 0e f1 05 01 04 00")
 
 
 @dataclass(frozen=True)
@@ -76,3 +82,11 @@ def idle_reply(report: bytes) -> Optional[IdleStatus]:
 def idle_write(status: IdleStatus) -> bytes:
     return (_IDLE_WRITE + bytes([status.enabled]) + status.seconds.to_bytes(2, "little")).ljust(
         REPORT_SIZE, b"\x00")
+
+
+def sidetone_write(level: int) -> bytes:
+    if not 0 <= level <= SIDETONE_MAX:
+        raise ValueError("Sidetone level must be between 0 and 100")
+    # Round up to one of the receiver's 46 nonzero gain steps.
+    gain = 0xc0 + (46 * level + 99) // 100
+    return (_SIDETONE_WRITE + bytes([gain])).ljust(REPORT_SIZE, b"\x00")

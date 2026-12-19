@@ -607,7 +607,7 @@ treated as an unplugged device.
 
 ### BlackShark V2 Pro (2020)
 
-The BlackShark V2 Pro (2020), receiver `1532:0528`, reports battery percentage and charging status and supports a sleep timer (Off, 15, 30, 45 or 60 minutes). Its percentage is unavailable while charging. Audio settings are not implemented for this protocol.
+The BlackShark V2 Pro (2020), receiver `1532:0528`, reports battery percentage and charging status and supports a sleep timer (Off, 15, 30, 45 or 60 minutes). Its percentage is unavailable while charging. Sidetone can be turned off or set from 0 to 100. The receiver accepts sidetone writes; its current value cannot be read, so Studio shows the last requested setting (initially Off, level 50). Speaker and microphone EQ changes in Synapse 4 are PC-side effects, as confirmed by USB captures; the headset exposes no corresponding controls.
 
 ### BlackShark V2 HyperSpeed
 
