@@ -28,7 +28,7 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
-- Remove repeated instructions from the Playback and Microphone columns on the Enhancements tab.
+- Remove the Playback and Microphone column headings, dividers and repeated instructions on the Enhancements tab.
 
 ## [1.8.0] - 2026-12-10
 

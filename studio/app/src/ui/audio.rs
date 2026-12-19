@@ -76,8 +76,7 @@ pub fn enhancements_page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap
         return;
     }
     super::device::tab_columns(ui, true, 0.5, |ui, column| {
-        let (direction, title) = if column == 0 { ("playback", t("Playback")) } else { ("microphone", t("Microphone")) };
-        widgets::caption(ui, title);
+        let direction = if column == 0 { "playback" } else { "microphone" };
         for name in names(&caps["audio"]["host_enhancements"][direction]) {
             enhancement(app, ui, device, &audio["host_equalizer"][direction], direction, &name);
         }
