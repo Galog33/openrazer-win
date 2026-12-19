@@ -611,6 +611,8 @@ The BlackShark V2 Pro (2020) uses receiver `1532:0528` for its settings. The USB
 
 Studio provides separate ten-band output and microphone equalizers (31 Hz–16 kHz, ±12 dB), independently designed presets, custom curves, reset and explicit Apply. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) and select both BlackShark endpoints in its Device Selector. Enable Windows audio enhancements on those endpoints. OpenRazer adds device-specific configuration includes at the beginning of the existing APO configuration and preserves the existing filters; positive boosts have automatic headroom. The effect works with Windows audio that passes through system effects, including shared-mode applications. Exclusive/ASIO paths may bypass it. If the APO is unavailable, the controls show setup instructions; applying a curve requires the selected endpoint to be attached.
 
+The **Enhancements** tab provides bass boost, playback and microphone voice clarity, volume normalization for both directions, and a microphone voice gate. Bass and clarity are independent frequency shaping filters through Equalizer APO. Normalization and the gate use the optional locally built OpenRazer Dynamics plugin, described in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component). Effects are applied explicitly, with independent endpoint settings.
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its

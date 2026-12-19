@@ -2,6 +2,20 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Enhancements", "Улучшения"),
+    ("Adjust each audio effect separately, then apply it.", "Настройте каждый звуковой эффект отдельно и примените его."),
+    ("Bass boost", "Усиление басов"),
+    ("Adds depth to low frequencies, with automatic headroom.", "Усиливает низкие частоты с автоматическим запасом громкости."),
+    ("Voice clarity", "Чёткость речи"),
+    ("Emphasizes speech frequencies and reduces muddiness.", "Подчёркивает речевые частоты и уменьшает гулкость."),
+    ("Volume normalization", "Нормализация громкости"),
+    ("Smoothly brings quiet and loud sounds closer together.", "Плавно сближает громкость тихих и громких звуков."),
+    ("Voice gate", "Шумовой порог"),
+    ("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice.", "Подавляет звук микрофона ниже выбранного уровня. Более высокий порог требует более громкого голоса."),
+    ("Install the OpenRazer dynamics component to use this effect.", "Установите компонент динамической обработки OpenRazer, чтобы использовать этот эффект."),
+    ("Threshold", "Порог"),
+    ("Strength", "Интенсивность"),
+    ("dBFS", "дБFS"),
     ("Output equalizer", "Эквалайзер наушников"),
     ("Microphone equalizer", "Эквалайзер микрофона"),
     ("Mic Boost", "Усиление микрофона"),

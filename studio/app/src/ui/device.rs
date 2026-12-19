@@ -21,6 +21,7 @@ pub enum Tab {
     Performance,
     Lighting,
     Sound,
+    Enhancements,
     Power,
     Profiles,
     Keys,
@@ -33,6 +34,7 @@ impl Tab {
             Tab::Performance => t("Performance"),
             Tab::Lighting => t("Lighting"),
             Tab::Sound => t("Sound"),
+            Tab::Enhancements => t("Enhancements"),
             Tab::Power => t("Power"),
             Tab::Profiles => t("Profiles"),
             Tab::Keys => t("Keys"),
@@ -44,6 +46,7 @@ impl Tab {
         match name {
             "lighting" => Tab::Lighting,
             "sound" => Tab::Sound,
+            "enhancements" => Tab::Enhancements,
             "power" => Tab::Power,
             "profiles" => Tab::Profiles,
             "keys" => Tab::Keys,
@@ -274,6 +277,9 @@ fn tabs_for(device: &Device, snap: &Snapshot) -> Vec<Tab> {
         if caps["audio"].is_object() {
             tabs.push(Tab::Sound);
         }
+        if caps["audio"]["host_enhancements"].is_object() {
+            tabs.push(Tab::Enhancements);
+        }
         if caps["battery"] == true || caps["idle_time"] == true {
             tabs.push(Tab::Power);
         }
@@ -300,7 +306,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     let tabs = tabs_for(&device, snap);
     if !tabs.contains(&app.device_ui.tab) {
         // Ask for Lighting on a device whose zones are still loading, and get it once they are.
-        if !(matches!(app.device_ui.tab, Tab::Lighting | Tab::Sound) && snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_none()) {
+        if !(matches!(app.device_ui.tab, Tab::Lighting | Tab::Sound | Tab::Enhancements) && snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_none()) {
             app.device_ui.tab = tabs[0];
         }
     }
@@ -316,6 +322,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         match app.device_ui.tab {
             Tab::Performance => performance(app, ui, &device, snap),
             Tab::Sound => super::audio::page(app, ui, &device, snap),
+            Tab::Enhancements => super::audio::enhancements_page(app, ui, &device, snap),
             Tab::Power => power(app, ui, &device, snap),
             Tab::Profiles => profiles(app, ui, &device, snap),
             Tab::Keys => {

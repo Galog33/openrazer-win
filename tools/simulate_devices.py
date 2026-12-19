@@ -173,6 +173,8 @@ def checks_for(device: RazerDevice) -> list:
             device.set_equalizer_preset('game') if caps['audio'].get('equalizer_presets') else None,
             device.set_host_equalizer({"direction": "playback", "enabled": True, "preset": "custom",
                                        "bands": [0] * 10}) if caps['audio'].get('host_equalizer') else None,
+            device.set_host_enhancement({"direction": "playback", "name": "bass_boost", "enabled": True,
+                                         "strength": 50}) if caps['audio'].get('host_enhancements') else None,
             device.get_audio())))
     if caps['custom_frame']:
         rows, columns = caps['matrix_dimensions'] or (1, 1)

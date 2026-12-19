@@ -55,6 +55,79 @@ fn call(serial: &str, method: &str, argument: Value) -> Command {
     Command::Call { serial: serial.into(), method: method.into(), args: vec![argument], zone: None, then: Then::Audio }
 }
 
+pub fn enhancements_page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
+    let Some(detail) = snap.details.get(&device.serial) else { return };
+    let (Some(caps), Some(audio)) = (detail.caps.as_ref(), detail.audio.as_ref()) else {
+        ui.label(widgets::dim(t("Not reported yet.")));
+        return;
+    };
+    if app.device_ui.audio_read.is_none_or(|at| at.elapsed() >= MIC_POLL) {
+        app.device_ui.audio_read = Some(Instant::now());
+        app.send(Command::ReadAudio(device.serial.clone()));
+    }
+    if audio["connected"] != true {
+        let (title, text) = unreachable(audio);
+        widgets::plain_panel(ui, |ui| widgets::empty_state(ui, title, &text, |_| {}));
+        return;
+    }
+    super::device::tab_columns(ui, true, 0.5, |ui, column| {
+        let (direction, title) = if column == 0 { ("playback", t("Playback")) } else { ("microphone", t("Microphone")) };
+        widgets::group(ui, title, |g| {
+            g.intro(t("Adjust each audio effect separately, then apply it."));
+        });
+        for name in names(&caps["audio"]["host_enhancements"][direction]) {
+            enhancement(app, ui, device, &audio["host_equalizer"][direction], direction, &name);
+        }
+    });
+}
+
+fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value, direction: &str, name: &str) {
+    let (title, description) = match name {
+        "bass_boost" => (t("Bass boost"), t("Adds depth to low frequencies, with automatic headroom.")),
+        "voice_clarity" => (t("Voice clarity"), t("Emphasizes speech frequencies and reduces muddiness.")),
+        "normalization" => (t("Volume normalization"), t("Smoothly brings quiet and loud sounds closer together.")),
+        "voice_gate" => (t("Voice gate"), t("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice.")),
+        _ => return,
+    };
+    let serial = device.serial.clone();
+    let edit = app.edits.entry(serial.clone()).or_default();
+    let Some(draft) = edit.audio.host_enhancements.get_mut(&(direction.to_string(), name.to_string())) else { return };
+    let ready = state["status"] == "ready";
+    let needs_dynamics = matches!(name, "normalization" | "voice_gate");
+    let dynamics_ready = !needs_dynamics || state["dynamics_ready"] == true;
+    let mut apply = false;
+    widgets::group(ui, title, |g| {
+        if !ready {
+            g.intro(t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements."));
+        } else if !dynamics_ready {
+            g.intro(t("Install the OpenRazer dynamics component to use this effect."));
+        }
+        draft.dirty |= g.switch(t("On"), description, &mut draft.enabled);
+        g.field(if name == "voice_gate" { t("Threshold") } else { t("Strength") }, "", |ui| {
+            let can_apply = ready && draft.dirty && (dynamics_ready || !draft.enabled);
+            let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+            apply = ui.add(button.small().enabled(can_apply)).clicked();
+            ui.add_enabled_ui(draft.enabled, |ui| {
+                if name == "voice_gate" {
+                    let mut threshold = -60.0 + 0.4 * draft.strength;
+                    if widgets::slider_field(ui, ("host-gate", &serial), &mut threshold, -60.0..=-20.0, 0.4, 1, t("dBFS"), 84.0) {
+                        draft.strength = ((threshold + 60.0) / 0.4).round().clamp(0.0, 100.0);
+                        draft.dirty = true;
+                    }
+                } else if widgets::slider_field(ui, ("host-effect", &serial, direction, name), &mut draft.strength, 0.0..=100.0, 1.0, 0, "%", 72.0) {
+                    draft.dirty = true;
+                }
+            });
+        });
+    });
+    if apply {
+        let request = json!({"direction": direction, "name": name, "enabled": draft.enabled, "strength": draft.strength.round() as i64});
+        draft.dirty = false;
+        edit.touch();
+        app.send(call(&serial, "set_host_enhancement", request));
+    }
+}
+
 pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let Some(detail) = snap.details.get(&device.serial) else { return };
     let Some(caps) = detail.caps.clone() else { return };

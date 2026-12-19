@@ -127,6 +127,12 @@ Examples:
   openrazer-win headset output-eq game  Windows EQ via Equalizer APO
   openrazer-win headset mic-eq broadcast
   openrazer-win headset mic-eq off      turn off just the microphone EQ
+  openrazer-win headset bass-boost 50   playback effect strength (0-100)
+  openrazer-win headset voice-clarity on
+  openrazer-win headset normalization 70
+  openrazer-win headset mic-clarity 50
+  openrazer-win headset mic-normalization 70
+  openrazer-win headset voice-gate 50   microphone threshold (0-100)
   openrazer-win headset eq -3,0,0,0,0,0,0,2,3,3
                                          your own curve: ten bands, -9 to 6 dB;
                                          on the V3 X it is the curve of the preset
@@ -1048,6 +1054,9 @@ def _show_headset(device) -> None:
         else:
             print('  {0} EQ  {1} ({2})'.format(direction, state['preset'] if state['enabled'] else 'off',
                                                  ' '.join(str(gain) for gain in state['bands'])))
+            for name, effect in state.get('enhancements', {}).items():
+                print('    {0}: {1}'.format(name.replace('_', ' '),
+                                           '{0}%'.format(effect['strength']) if effect['enabled'] else 'off'))
     for key, label in (('do_not_disturb', 'do not disturb'),
                        ('microphone_noise_cancelling', 'noise cancelling'),
                        ('power_saving', 'power saving')):
@@ -1063,6 +1072,16 @@ def _on_off(value: Optional[str]) -> bool:
     if value in ('on', 'off'):
         return value == 'on'
     raise CliError('say on or off')
+
+
+HOST_EFFECT_SETTINGS = {
+    'bass-boost': ('playback', 'bass_boost'),
+    'voice-clarity': ('playback', 'voice_clarity'),
+    'normalization': ('playback', 'normalization'),
+    'mic-clarity': ('microphone', 'voice_clarity'),
+    'mic-normalization': ('microphone', 'normalization'),
+    'voice-gate': ('microphone', 'voice_gate'),
+}
 
 
 def _set_headset(device, setting: str, value: Optional[str]) -> None:
@@ -1097,6 +1116,15 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
                 device.set_host_equalizer(direction, True, value, config['presets'][direction][value])
             else:
                 raise CliError('Choose an equalizer preset, ten gains, on or off')
+        elif setting in HOST_EFFECT_SETTINGS:
+            direction, name = HOST_EFFECT_SETTINGS[setting]
+            state = device.audio.get('host_equalizer', {}).get(direction, {}).get('enhancements', {}).get(name)
+            if state is None:
+                raise CliError('This headset does not expose that Windows audio enhancement')
+            if value in ('on', 'off'):
+                device.set_host_enhancement(direction, name, value == 'on', state['strength'])
+            else:
+                device.set_host_enhancement(direction, name, True, int(value))
         elif setting == 'mic-volume':
             device.set_microphone_volume(int(value))
         elif setting == 'output-volume':
@@ -1794,7 +1822,7 @@ def build_parser() -> argparse.ArgumentParser:
                   epilog=HEADSET_HELP)
     headset.add_argument('setting', nargs='?',
                          choices=('sidetone', 'mic-volume', 'output-volume', 'eq', 'output-eq', 'mic-eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
-                                  'trace'))
+                                  'trace', *HOST_EFFECT_SETTINGS))
     headset.add_argument('value', nargs='?')
     headset.add_argument('--device', '-d')
 

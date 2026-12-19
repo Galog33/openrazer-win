@@ -31,6 +31,12 @@ PRESETS = {
         "custom": FLAT,
     },
 }
+ENHANCEMENTS = {
+    "playback": ("bass_boost", "voice_clarity", "normalization"),
+    "microphone": ("voice_clarity", "normalization", "voice_gate"),
+}
+DYNAMICS = ("normalization", "voice_gate")
+DYNAMICS_PLUGIN = "OpenRazerDynamics.dll"
 # Published Equalizer APO CLSIDs and endpoint effect property keys:
 # https://github.com/mirror/equalizerapo/blob/master/helpers/RegistryHelper.h
 # https://github.com/mirror/equalizerapo/blob/master/DeviceAPOInfo.cpp
@@ -44,6 +50,21 @@ BOM = b"\xef\xbb\xbf"
 
 def capabilities() -> dict:
     return {"frequencies": list(FREQUENCIES), "range": [-12, 12], "presets": PRESETS}
+
+
+def default_enhancements(direction: str) -> dict:
+    return {name: {"enabled": False, "strength": 50} for name in ENHANCEMENTS[direction]}
+
+
+def validate_enhancement(direction, name, setting):
+    if not isinstance(direction, str) or direction not in ENHANCEMENTS:
+        raise HidError("Unknown audio direction")
+    if not isinstance(name, str) or name not in ENHANCEMENTS[direction]:
+        raise HidError("Unknown audio enhancement")
+    if (not isinstance(setting, dict) or type(setting.get("enabled")) is not bool
+            or type(setting.get("strength")) is not int or not 0 <= setting["strength"] <= 100):
+        raise HidError("Choose an enhancement state and strength between 0 and 100")
+    return {"enabled": setting["enabled"], "strength": setting["strength"]}
 
 
 def default_settings() -> dict:
@@ -71,7 +92,7 @@ def endpoint_guid(endpoint_id: str) -> str:
     return "{" + str(uuid.UUID(endpoint_id.rsplit(".", 1)[-1].strip("{}"))) + "}"
 
 
-def render_config(guid: str, settings: dict) -> bytes:
+def render_config(guid: str, settings: dict, direction="playback") -> bytes:
     """GraphicEQ interpolates between the specified gains in logarithmic frequency.
 
     Attenuate positive boosts by the highest gain for headroom within this EQ.
@@ -79,11 +100,62 @@ def render_config(guid: str, settings: dict) -> bytes:
     guid = "{" + str(uuid.UUID(guid.strip("{}"))) + "}"
     lines = [HEADER.decode("ascii").rstrip(), "# " + json.dumps(settings, separators=(",", ":")),
              "Device: " + guid, "Channel: all"]
+    enhancements = settings.get("enhancements", default_enhancements(direction))
+    strengths = {key: value["strength"] / 100 if value["enabled"] else 0
+                 for key, value in enhancements.items()}
+    headroom = 0
+    filters = []
     if settings["enabled"]:
         bands = settings["bands"]
-        lines += ["Preamp: {0} dB".format(-max(0, *bands)),
-                  "GraphicEQ: " + "; ".join("{0} {1}".format(f, g) for f, g in zip(FREQUENCIES, bands))]
+        headroom += max(0, *bands)
+        filters.append("GraphicEQ: " + "; ".join("{0} {1}".format(f, g) for f, g in zip(FREQUENCIES, bands)))
+    bass = strengths.get("bass_boost", 0) * 9
+    if bass:
+        headroom += bass
+        filters.append("Filter: ON LS Fc 100 Hz Gain {0:.4g} dB".format(bass))
+    clarity = strengths.get("voice_clarity", 0)
+    if clarity:
+        # Presence and warmth are independent of the graphic EQ. Use
+        # different curves for listening and microphone intelligibility.
+        if direction == "microphone":
+            headroom += 6 * clarity
+            filters += ["Filter: ON LS Fc 150 Hz Gain {0:.4g} dB".format(-8 * clarity),
+                        "Filter: ON PK Fc 3000 Hz Gain {0:.4g} dB Q 0.9".format(6 * clarity)]
+        else:
+            headroom += 5 * clarity
+            filters += ["Filter: ON PK Fc 250 Hz Gain {0:.4g} dB Q 0.8".format(-3 * clarity),
+                        "Filter: ON PK Fc 2600 Hz Gain {0:.4g} dB Q 0.9".format(5 * clarity)]
+    if filters:
+        lines += ["Preamp: {0:.4g} dB".format(-headroom if headroom else 0), *filters]
+    normalize = strengths.get("normalization", 0)
+    gate = enhancements.get("voice_gate", {"enabled": False, "strength": 50})
+    if normalize or gate["enabled"]:
+        # The plugin follows all static filters, gates first then levels the
+        # signal. Only the fixed library name and validated numbers are emitted.
+        lines.append('VSTPlugin: Library "{0}" Level {1:.2f} Gate {2} Thresh {3:.2f}'.format(
+            DYNAMICS_PLUGIN, normalize, int(gate["enabled"]), gate["strength"] / 100))
     return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def _read_managed(direction, content):
+    """Validate metadata and generated filters, including files from the older EQ-only build."""
+    try:
+        lines = content.splitlines()
+        if not content.startswith(HEADER) or not lines[2].startswith(b"Device: "):
+            raise ValueError("unrecognised managed file")
+        guid = lines[2][8:].decode("ascii")
+        metadata = json.loads(lines[1][2:])
+        settings = validate(direction, metadata)
+        if "enhancements" in metadata:
+            if not isinstance(metadata["enhancements"], dict) or set(metadata["enhancements"]) != set(ENHANCEMENTS[direction]):
+                raise ValueError("unexpected enhancement settings")
+            settings["enhancements"] = {name: validate_enhancement(direction, name, value)
+                                         for name, value in metadata["enhancements"].items()}
+        if content != render_config(guid, settings, direction):
+            raise ValueError("managed filters were edited")
+        return guid, settings
+    except (ValueError, IndexError, TypeError, HidError) as error:
+        raise HidError("The OpenRazer equalizer configuration was modified externally") from error
 
 
 def _atomic_write(path: Path, content: bytes, previous: bytes = None) -> None:
@@ -105,6 +177,13 @@ def _config_directory():
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EqualizerAPO",
                         0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
         return Path(winreg.QueryValueEx(key, "ConfigPath")[0])
+
+
+def _dynamics_installed():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EqualizerAPO",
+                        0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+        return (Path(winreg.QueryValueEx(key, "InstallPath")[0]) / "VSTPlugins" / DYNAMICS_PLUGIN).is_file()
 
 
 def _endpoint_attached(direction: str, guid: str) -> bool:
@@ -132,10 +211,18 @@ def _endpoint_attached(direction: str, guid: str) -> bool:
 class EqualizerApo:
     """Apply one managed include per endpoint, preserving existing APO settings."""
 
-    def __init__(self, playback, microphone, config_directory=_config_directory, attached=_endpoint_attached):
+    def __init__(self, playback, microphone, config_directory=_config_directory, attached=_endpoint_attached,
+                 dynamics_installed=_dynamics_installed):
         self.endpoints = {"playback": playback, "microphone": microphone}
         self.config_directory = config_directory
         self.attached = attached
+        self.dynamics_installed = dynamics_installed
+
+    def dynamics_ready(self):
+        try:
+            return self.dynamics_installed()
+        except (OSError, ImportError, ValueError):
+            return False
 
     def _paths(self, direction):
         directory = self.config_directory()
@@ -179,15 +266,25 @@ class EqualizerApo:
             main, managed, guid = location
             try:
                 content = managed.read_bytes()
-                settings = validate(direction, json.loads(content.splitlines()[1][2:]))
-                if self._included(main.read_bytes(), managed) and content == render_config(guid, settings):
+                stored_guid, settings = _read_managed(direction, content)
+                if self._included(main.read_bytes(), managed) and stored_guid == guid:
                     state = settings
             except (OSError, ValueError, IndexError, HidError):
                 pass
-        return dict(state, status=availability)
+        return dict(state, status=availability, enhancements=state.get("enhancements", default_enhancements(direction)),
+                    dynamics_ready=self.dynamics_ready())
 
     def apply(self, direction, settings):
         settings = validate(direction, settings)
+        self._apply(direction, eq=settings)
+
+    def apply_enhancement(self, direction, name, setting):
+        setting = validate_enhancement(direction, name, setting)
+        if name in DYNAMICS and setting["enabled"] and not self.dynamics_ready():
+            raise HidError("Install the OpenRazer dynamics component first")
+        self._apply(direction, enhancement=(name, setting))
+
+    def _apply(self, direction, eq=None, enhancement=None):
         availability, location = self._location(direction)
         if availability != "ready":
             raise HidError("Install Equalizer APO and attach it to the headset endpoint first")
@@ -197,6 +294,14 @@ class EqualizerApo:
             old = managed.read_bytes() if managed.exists() else None
             if old is not None and not old.startswith(HEADER):
                 raise HidError("The managed equalizer filename is already in use")
+            current = _read_managed(direction, old)[1] if old is not None else default_settings()
+            if eq is not None:
+                current.update(eq)
+            if enhancement is not None:
+                name, setting = enhancement
+                effects = current.get("enhancements", default_enhancements(direction))
+                effects[name] = setting
+                current["enhancements"] = effects
             include = self._include(managed)
             prefix = BOM if original.startswith(BOM) else b""
             body = original[len(prefix):]
@@ -205,7 +310,7 @@ class EqualizerApo:
             # At the start of the configuration the default APO device and stage
             # scopes are intact. The include's scopes are restored by APO on return.
             included = self._included(original, managed)
-            _atomic_write(managed, render_config(guid, settings), old)
+            _atomic_write(managed, render_config(guid, current, direction), old)
             if not included:
                 _atomic_write(main, prefix + include + body, original)
         except OSError as error:

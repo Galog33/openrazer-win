@@ -2,6 +2,20 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Enhancements", "音频增强"),
+    ("Adjust each audio effect separately, then apply it.", "分别调整各项音效，然后应用。"),
+    ("Bass boost", "低音增强"),
+    ("Adds depth to low frequencies, with automatic headroom.", "增强低频深度并自动保留余量。"),
+    ("Voice clarity", "人声清晰度"),
+    ("Emphasizes speech frequencies and reduces muddiness.", "突出语音频率，减少浑浊感。"),
+    ("Volume normalization", "音量标准化"),
+    ("Smoothly brings quiet and loud sounds closer together.", "平滑缩小轻声与响声的音量差异。"),
+    ("Voice gate", "语音门限"),
+    ("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice.", "抑制低于指定音量的麦克风声音。门限越高，需要越响的声音。"),
+    ("Install the OpenRazer dynamics component to use this effect.", "请安装 OpenRazer 动态处理组件以使用此音效。"),
+    ("Threshold", "门限"),
+    ("Strength", "强度"),
+    ("dBFS", "dBFS"),
     ("Output equalizer", "耳机均衡器"),
     ("Microphone equalizer", "麦克风均衡器"),
     ("Mic Boost", "麦克风增强"),

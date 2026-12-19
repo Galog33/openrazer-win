@@ -12,6 +12,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Separate ten-band Windows output and microphone equalizers through optional Equalizer APO, with presets, custom bands, reset, Apply, and boost headroom. Curves are scoped to the receiver’s own Windows endpoints.
 
+- **BlackShark V2 Pro (2020)**: Playback bass boost, playback and microphone voice clarity, plus independent volume normalization and an adjustable microphone voice gate in the Enhancements tab. Dynamics use the optional original OpenRazer Dynamics plugin hosted by Equalizer APO, with smooth, bounded stereo-linked gain and a sample-peak guard.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

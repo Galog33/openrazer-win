@@ -59,6 +59,14 @@ pub struct AudioEdit {
     pub noise_cancelling: bool,
     pub power_saving: bool,
     pub host_equalizers: HashMap<String, HostEqEdit>,
+    pub host_enhancements: HashMap<(String, String), HostEnhancementEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostEnhancementEdit {
+    pub enabled: bool,
+    pub strength: f64,
+    pub dirty: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +90,20 @@ impl HostEqEdit {
 
 impl AudioEdit {
     fn read(audio: &Value) -> AudioEdit {
+        let mut host_enhancements = HashMap::new();
+        if let Some(directions) = audio["host_equalizer"].as_object() {
+            for (direction, state) in directions {
+                if let Some(enhancements) = state["enhancements"].as_object() {
+                    for (name, value) in enhancements {
+                        host_enhancements.insert((direction.clone(), name.clone()), HostEnhancementEdit {
+                            enabled: value["enabled"] == true,
+                            strength: value["strength"].as_f64().unwrap_or(50.0),
+                            dirty: false,
+                        });
+                    }
+                }
+            }
+        }
         AudioEdit {
             sidetone: audio["sidetone"] == true,
             sidetone_level: audio["sidetone_level"].as_f64().unwrap_or(0.0),
@@ -97,6 +119,7 @@ impl AudioEdit {
             host_equalizers: audio["host_equalizer"].as_object().map(|states| {
                 states.iter().map(|(direction, state)| (direction.clone(), HostEqEdit::read(state))).collect()
             }).unwrap_or_default(),
+            host_enhancements,
         }
     }
 }
@@ -209,6 +232,11 @@ impl DeviceEdit {
             for (direction, draft) in &self.audio.host_equalizers {
                 if draft.dirty {
                     fresh.host_equalizers.insert(direction.clone(), draft.clone());
+                }
+            }
+            for (key, draft) in &self.audio.host_enhancements {
+                if draft.dirty {
+                    fresh.host_enhancements.insert(key.clone(), draft.clone());
                 }
             }
             self.audio = fresh;

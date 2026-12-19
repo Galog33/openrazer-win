@@ -60,6 +60,7 @@ class BlackShark2020Device(BlackSharkDevice):
                                "dongle_led_modes": []})
             if self.host_equalizer is not None:
                 caps["audio"]["host_equalizer"] = equalizer_apo.capabilities()
+                caps["audio"]["host_enhancements"] = equalizer_apo.ENHANCEMENTS
             caps["transport"]["wait_us"] = int(self.channel.wait * 1_000_000)
             self._capabilities = caps
         return self._capabilities
@@ -102,6 +103,18 @@ class BlackShark2020Device(BlackSharkDevice):
             self._status()
             try:
                 self.host_equalizer.apply(request.get("direction"), request)
+            except HidError as error:
+                raise DeviceError(str(error)) from error
+
+    def set_host_enhancement(self, request: dict) -> None:
+        if self.host_equalizer is None:
+            raise NotSupported("The Windows audio enhancements are unavailable")
+        if not isinstance(request, dict):
+            raise DeviceError("Expected audio enhancement settings")
+        with self._lock:
+            self._status()
+            try:
+                self.host_equalizer.apply_enhancement(request.get("direction"), request.get("name"), request)
             except HidError as error:
                 raise DeviceError(str(error)) from error
 

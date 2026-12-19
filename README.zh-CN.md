@@ -564,6 +564,8 @@ BlackShark V2 Pro (2020) 通过接收器 `1532:0528` 进行设置。USB 充电�
 
 Studio 提供独立的耳机输出和麦克风十段均衡器（31 Hz–16 kHz，±12 dB），包括自主设计的预设、自定义曲线、重置和应用按钮。安装 [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)，在设备选择器中启用两个 BlackShark 音频端点，并启用其 Windows 音频增强。OpenRazer 在现有 APO 配置开头添加仅针对相应设备的配置文件引用，保留原有滤波器；正增益会自动预留余量。处理适用于通过 Windows 系统效果的共享模式音频，独占模式及 ASIO 可能绕过处理。未启用 APO 时，Studio 会显示设置说明。
 
+**音频增强**选项卡提供低音增强、耳机和麦克风人声清晰度、输入和输出音量标准化以及麦克风语音门限。低音和人声清晰度通过 Equalizer APO 的独立频率滤波器实现。音量标准化和语音门限需要本地编译的可选 OpenRazer Dynamics 插件，详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。各音频端点及效果均独立设置，点击应用后生效。
+
 ### BlackShark V2 HyperSpeed
 
 Windows 称它为 **Razer BlackShark V2 HS 2.4**：在 USB 接收器上是 `1532:0565`，

@@ -48,9 +48,14 @@ def test_host_equalizer_independent_of_headset_controls(rig):
     bands = [-6, -6, 0, 0, 0, 0, 0, 0, 0, 0]
     device.set_host_equalizer({"direction": "playback", "enabled": True, "preset": "custom", "bands": bands})
     audio = device.get_audio()["host_equalizer"]
-    assert audio["playback"] == {"enabled": True, "preset": "custom", "bands": bands, "status": "ready"}
+    assert {key: audio["playback"][key] for key in ("enabled", "preset", "bands", "status")} == {
+        "enabled": True, "preset": "custom", "bands": bands, "status": "ready"}
     assert audio["microphone"]["enabled"] is False
     assert fake.headset.sidetone_gain == 0xc0
+    device.set_host_enhancement({"direction": "playback", "name": "bass_boost", "enabled": True, "strength": 70})
+    assert device.get_audio()["host_equalizer"]["playback"]["enhancements"]["bass_boost"]["strength"] == 70
+    assert device.get_audio()["host_equalizer"]["playback"]["bands"] == bands
+    assert not device.get_audio()["host_equalizer"]["microphone"]["enhancements"]["voice_clarity"]["enabled"]
     with pytest.raises(DeviceError):
         device.set_host_equalizer({"direction": "microphone", "enabled": True, "preset": "game", "bands": bands})
 

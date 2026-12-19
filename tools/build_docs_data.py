@@ -70,6 +70,7 @@ FEATURES = (
     ('playback_volume', lambda c: bool((c.get('audio') or {}).get('playback_volume'))),
     ('equalizer', lambda c: bool((c.get('audio') or {}).get('equalizer_presets'))),
     ('host_equalizer', lambda c: bool((c.get('audio') or {}).get('host_equalizer'))),
+    ('host_enhancements', lambda c: bool((c.get('audio') or {}).get('host_enhancements'))),
     ('ear_colours', lambda c: c.get('zone_colours')),
     ('layers', lambda c: c.get('software_effects')),
 )

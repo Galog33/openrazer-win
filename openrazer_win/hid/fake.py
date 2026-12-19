@@ -119,12 +119,17 @@ class FakePlaybackVolume:
 class FakeHostEqualizer:
     def __init__(self):
         self.settings = {direction: equalizer_apo.default_settings() for direction in equalizer_apo.PRESETS}
+        self.enhancements = {direction: equalizer_apo.default_enhancements(direction) for direction in equalizer_apo.ENHANCEMENTS}
 
     def status(self, direction):
-        return dict(self.settings[direction], status="ready")
+        return dict(self.settings[direction], status="ready", dynamics_ready=True, enhancements=self.enhancements[direction])
 
     def apply(self, direction, settings):
         self.settings[direction] = equalizer_apo.validate(direction, settings)
+
+    def apply_enhancement(self, direction, name, setting):
+        validated = equalizer_apo.validate_enhancement(direction, name, setting)
+        self.enhancements[direction][name] = validated
 
 
 class FakeBlackShark2020:

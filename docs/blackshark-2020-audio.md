@@ -13,19 +13,19 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 
 ## Enhancement
 
-- [ ] Bass boost with strength control.
-- [ ] Audio normalization with strength control.
-- [ ] Voice clarity with strength control.
+- [x] Bass boost with strength control (low shelf, up to 9 dB of relative boost).
+- [x] Audio normalization with strength control (RMS-based dynamic leveling).
+- [x] Voice clarity with strength control (speech-presence and low-mid shaping).
 
 ## Microphone
 
 - [x] Hardware microphone input gain (0–100), with live readback.
 - [x] Sidetone enable, disable and level (0–100), with Apply. Audible on/off behavior was confirmed on the physical headset.
-- [ ] Voice gate with adjustable threshold.
+- [x] Voice gate with adjustable threshold (-60 to -20 dBFS).
 - [ ] Microphone test with user-initiated playback of the processed microphone signal.
 - [x] Ten-band microphone equalizer (31 Hz–16 kHz, ±12 dB), with Default, Mic Boost, Broadcast, Conference and Custom presets and reset, via Equalizer APO.
-- [ ] Microphone volume normalization with strength control.
-- [ ] Microphone voice clarity with strength control.
+- [x] Microphone volume normalization with strength control.
+- [x] Microphone voice clarity with strength control.
 - [ ] Microphone noise suppression with strength control.
 
 The physical mute button remains operational on the headset. During hardware testing it did not produce a readable HID or Windows microphone status change. Studio identifies that limitation. Live sidetone readback is also unverified, so Studio shows the last requested value.
@@ -48,6 +48,26 @@ On 2026-12-19, Equalizer APO 1.4.2 registered its effects on both endpoints of t
 
 Implement and verify the two equalizers first, then the bass and voice filters, dynamics processing and microphone noise suppression. Presets should use independently designed curves and be adjustable. Verify the effects with synthetic audio signals and frequency-response/level measurements before enabling an effect on real audio. The microphone test must be initiated by the user. No new effect should change audio until the user applies it.
 
+The Enhancements tab exposes the playback bass shelf, playback and microphone voice-clarity filters, their independent normalization strengths, and the microphone voice gate. The static filters and graphic EQ share one conservative headroom calculation, preserving each other's settings. Voice clarity shapes frequencies that aid speech intelligibility; it does not separate speech from other sound sources.
+
+### Optional dynamics component
+
+The normalization and voice gate use the original, allocation-free stereo dynamics processor in `audio/openrazer_dynamics.rs`. Equalizer APO hosts its VST-compatible float-processing interface. Normalization tracks signal level and gradually adjusts gain within ±12 dB at full strength, with a sample-peak guard and silence protection. Gate thresholds correspond to processed microphone level in dBFS. The gate uses hysteresis, a hold interval and smoothed gain to reduce chatter and clicks. Both effects operate on shared-mode Windows audio after the static filters. They do not model Synapse's proprietary algorithms.
+
+Build and test the optional 64-bit DLL from the repository root using the Rust toolchain:
+
+```powershell
+rustc --edition 2021 --test -C opt-level=3 audio/openrazer_dynamics.rs -o dynamics-tests.exe
+.\dynamics-tests.exe
+rustc --edition 2021 --crate-type cdylib -C opt-level=3 -C panic=abort audio/openrazer_dynamics.rs -o OpenRazerDynamics.dll
+```
+
+Copy the locally built `OpenRazerDynamics.dll` into the installed Equalizer APO `VSTPlugins` folder, normally `C:\Program Files\EqualizerAPO\VSTPlugins`, using administrator access. The protected plugin directory gives normal users read/execute access. The daemon checks for this fixed filename and writes a VST filter only after the user applies an enabled dynamics effect. No DLL or automatic elevated installer is shipped with OpenRazer. The static filters remain usable without the DLL. Once installed, the plugin is loaded by the Windows audio processing engine through Equalizer APO; it processes buffers in memory without recording, file I/O, network access or allocation in the processing callback.
+
+### Enhancement verification
+
+Equalizer APO 1.4.2 Benchmark processed synthetic WAV files against random, non-connected endpoint GUIDs. Full playback bass boost increased 31 Hz relative to 1 kHz by 8.79 dB. Playback clarity increased 2.6 kHz relative to 250 Hz by 7.90 dB. Microphone clarity increased 3 kHz relative to 31 Hz by 13.94 dB. Normalization in both directions brought RMS levels of 0.0424 and 0.2828 to 0.0809 and 0.0810, reducing their level difference from 16.48 dB to 0.01 dB. At a -40 dBFS gate threshold, a 0.00212 RMS signal was suppressed while the 0.08485 RMS signal passed. An unrelated endpoint showed 0.00 dB change at every measured frequency. The installed fixed-name DLL was also independently loaded by Benchmark. Test scopes were removed afterward, with physical endpoint settings untouched. Rust DSP unit tests cover normalization at 44.1, 48 and 96 kHz, peak protection, transparent bypass, silence and gate behavior. Live listening and microphone tests remain pending.
+
 References:
 
 - [Razer BlackShark V2 Pro (2020) master guide](https://dl.razerzone.com/master-guides/RazerSynapse3/BLACKSHARKV2PRO-00001320-en.pdf)
@@ -57,3 +77,4 @@ References:
 - [Equalizer APO documentation](https://sourceforge.net/p/equalizerapo/wiki/Documentation/)
 - [Equalizer APO configuration reference](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/)
 - [Equalizer APO published effect GUIDs](https://github.com/mirror/equalizerapo/blob/master/helpers/RegistryHelper.h) and [endpoint effect properties](https://github.com/mirror/equalizerapo/blob/master/DeviceAPOInfo.cpp)
+- [Equalizer APO VST integration](https://github.com/mirror/equalizerapo/blob/master/helpers/VSTPluginInstance.cpp) and [public VST ABI reference](https://github.com/RustAudio/vst-rs/blob/master/src/api.rs)
