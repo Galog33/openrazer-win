@@ -275,6 +275,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Switch it on to see and change its settings.", "开启后可查看和更改其设置。"),
     ("With Synapse open, this headset's mute button can leave the microphone level in Windows at zero. Close it and the button simply mutes, and everything on this page still works.", "若 Synapse 正在运行，此耳机的静音按钮可能会把 Windows 中的麦克风音量设为 0。关闭它后，该按钮只做静音，本页面的所有功能仍然可用。"),
     ("Minutes without use before the headset switches off; Off keeps it on.", "耳机在无操作多少分钟后关闭；选择关则保持开启。"),
+    ("Switch the headset on to change its sleep timer.", "请开启耳机以更改休眠定时器。"),
     ("Minutes without use before the headset switches off.", "耳机在无操作多少分钟后关闭。"),
     ("Minutes without use before the headset switches off; 0 keeps it on.", "耳机在无操作多少分钟后关闭；0 表示保持开启。"),
     ("Games with Razer Chroma", "支持 Razer Chroma 的游戏"),

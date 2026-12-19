@@ -90,6 +90,14 @@ pub struct Detail {
     pub onboard: Option<Value>,
 }
 
+impl Detail {
+    /// Some receivers remain listed while their wireless headset is off.
+    /// A valid charging state or a fresh level establishes contact with it.
+    pub fn power_available(&self) -> bool {
+        self.charging.is_some() || self.battery_seen.is_none() && self.battery.is_some_and(|level| level > 0.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub text: String,
@@ -522,6 +530,7 @@ impl Worker {
 
     fn read_power(&mut self, serial: &str, settings: bool) {
         let Some(caps) = self.caps(serial) else { return };
+        let mut read_idle = settings;
         if caps["battery"] == true {
             let level = self.with(|c| c.device(serial, "get_battery_level", vec![], None)).ok().and_then(|v| v.as_f64());
             let charging = self.with(|c| c.device(serial, "is_charging", vec![], None)).ok().and_then(|v| v.as_bool());
@@ -533,12 +542,16 @@ impl Worker {
                 }
                 self.shared.lock().unwrap().batteries = self.batteries.clone();
                 self.update(serial, |d| {
+                    let was_available = d.power_available();
                     d.battery = shown;
                     d.battery_seen = seen;
                     // This is the current power state, independent of whether
                     // a current percentage is available. Do not retain an old
                     // charging flag when the receiver stops answering.
                     d.charging = charging;
+                    if caps["idle_time_requires_connection"] == true && d.power_available() && (!was_available || d.idle_time.is_none()) {
+                        read_idle = true;
+                    }
                 });
             }
             if settings {
@@ -547,7 +560,7 @@ impl Worker {
                 }
             }
         }
-        if settings && caps["idle_time"] == true {
+        if read_idle && caps["idle_time"] == true {
             if let Ok(idle) = self.with(|c| c.device(serial, "get_idle_time", vec![], None)) {
                 self.update(serial, |d| d.idle_time = idle.as_i64());
             }
@@ -982,5 +995,18 @@ mod onboard_tests {
         assert!(!profile_switched(&onboard, Some(1)));
         // Firmware that cannot tell, or a read that failed: nothing to follow.
         assert!(!profile_switched(&onboard, None));
+    }
+
+    #[test]
+    fn headset_power_state_is_independent_of_cached_battery_level() {
+        let mut detail = Detail { battery: Some(50.0), battery_seen: Some(100), ..Default::default() };
+        assert!(!detail.power_available());
+        detail.charging = Some(true);
+        assert!(detail.power_available());
+        detail.charging = None;
+        detail.battery_seen = None;
+        assert!(detail.power_available());
+        detail.battery = None;
+        assert!(!detail.power_available());
     }
 }

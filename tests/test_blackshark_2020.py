@@ -29,6 +29,7 @@ def test_protocol_and_device_detection(rig):
     assert device.serial == "RZ15320528"
     caps = device.capabilities()
     assert caps["battery"] and caps["idle_time"]
+    assert caps["idle_time_requires_connection"] is True
     assert caps["audio"]["sidetone_max"] == 100
     assert caps["audio"]["sidetone_readback"] is False
     assert caps["audio"]["microphone_mute_readback"] is False
@@ -73,6 +74,24 @@ def test_stale_reply_needs_a_fresh_query(rig):
     fake.headset.replies = [stale] * protocol.MAX_READS + [CAPTURED]
     assert device.get_battery_level() == 50
     assert len(fake.feature_reports) == 2
+
+
+def test_sleep_timer_after_headset_reconnects(rig):
+    device, fake = rig
+    assert device.is_headset_connected()
+    assert device.get_idle_time() == 900
+    fake.headset.reply = bytes.fromhex("ff 01 00 fe 12 04 1f 08 05").ljust(64, b"\x00")
+    device._battery_at = 0
+    assert not device.is_headset_connected()
+    with pytest.raises(DeviceError, match="off"):
+        device.set_idle_time(1800)
+    # The receiver remains enumerated; the headset can report a different
+    # timer after it becomes reachable again.
+    fake.headset.reply = CAPTURED
+    fake.headset.idle_seconds = 3600
+    device._battery_at = 0
+    assert device.is_headset_connected()
+    assert device.get_idle_time() == 3600
 
 
 @pytest.mark.parametrize("state,raw_level", [(8, 50), (9, 80)])

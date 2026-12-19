@@ -42,6 +42,7 @@ class BlackShark2020Device(BlackSharkDevice):
         if self._capabilities is None:
             caps = dict(super().capabilities())
             caps.update(protocol="blackshark-2020", idle_time=True,
+                        idle_time_requires_connection=True,
                         idle_time_max=protocol.IDLE_CHOICES[-1],
                         idle_time_choices=list(protocol.IDLE_CHOICES),
                         audio={"sidetone_max": protocol.SIDETONE_MAX,

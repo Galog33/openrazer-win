@@ -725,20 +725,24 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                         Some(longest) => (0.0..=longest, 1.0, 0, t("Minutes without use before the headset switches off; 0 keeps it on.")),
                         None => (1.0..=15.0, 0.5, 1, t("Minutes without use before the device sleeps.")),
                     };
+                    let can_change = caps["idle_time_requires_connection"] != true || detail.power_available();
+                    let hint = if can_change { hint } else { t("Switch the headset on to change its sleep timer.") };
                     g.field(t("Turn off after"), hint, |ui| {
                         let mut seconds = None;
-                        if choices.is_empty() {
-                            if widgets::slider_field(ui, ("idle", &serial), &mut minutes, range, step, decimals, t("min"), 88.0) {
-                                seconds = Some((minutes * 60.0).round() as i64);
+                        ui.add_enabled_ui(can_change, |ui| {
+                            if choices.is_empty() {
+                                if widgets::slider_field(ui, ("idle", &serial), &mut minutes, range, step, decimals, t("min"), 88.0) {
+                                    seconds = Some((minutes * 60.0).round() as i64);
+                                }
+                            } else {
+                                let options: Vec<(i64, String)> = choices.iter().map(|&s| (s, if s == 0 { t("Off").to_string() } else { (s / 60).to_string() })).collect();
+                                let mut chosen = (minutes * 60.0).round() as i64;
+                                if widgets::segmented(ui, &options, &mut chosen) {
+                                    minutes = chosen as f64 / 60.0;
+                                    seconds = Some(chosen);
+                                }
                             }
-                        } else {
-                            let options: Vec<(i64, String)> = choices.iter().map(|&s| (s, if s == 0 { t("Off").to_string() } else { (s / 60).to_string() })).collect();
-                            let mut chosen = (minutes * 60.0).round() as i64;
-                            if widgets::segmented(ui, &options, &mut chosen) {
-                                minutes = chosen as f64 / 60.0;
-                                seconds = Some(chosen);
-                            }
-                        }
+                        });
                         if let Some(seconds) = seconds {
                             edit.idle_minutes = Some(minutes as f32);
                             later.push((format!("idle:{serial}"), Command::Call { serial: serial.clone(), method: "set_idle_time".into(), args: vec![json!(seconds)], zone: None, then: Then::Power }));

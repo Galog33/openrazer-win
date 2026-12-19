@@ -181,6 +181,9 @@ impl DeviceEdit {
         if let Some(audio) = detail.audio.as_ref().filter(|_| !self.recently_touched()) {
             self.audio = AudioEdit::read(audio);
         }
+        if caps["idle_time_requires_connection"] == true && !self.recently_touched() {
+            self.idle_minutes = detail.idle_time.map(|s| s as f32 / 60.0).or(self.idle_minutes);
+        }
         // The worker reads a device piece by piece after its capabilities, so
         // DPI, polling rate and the rest can arrive after the first look:
         // take them when they do, or the controls show defaults for good.
@@ -474,6 +477,23 @@ mod tests {
         edit.touch();
         edit.refresh(&device, &detail, &snap);
         assert_eq!(edit.audio.sidetone_level, 9.0);
+    }
+
+    #[test]
+    fn headset_sleep_timer_follows_reconnected_hardware() {
+        let device = Device { serial: "H1".into(), kind: "headset".into(), ..Default::default() };
+        let mut detail = Detail { caps: Some(json!({ "zones": {}, "idle_time_requires_connection": true })), idle_time: Some(3600), ..Default::default() };
+        let snap = Snapshot { generation: 1, ..Default::default() };
+        let mut edit = DeviceEdit::default();
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(60.0));
+        detail.idle_time = Some(0);
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(0.0));
+        edit.idle_minutes = Some(15.0);
+        edit.touch();
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(15.0));
     }
 
     #[test]

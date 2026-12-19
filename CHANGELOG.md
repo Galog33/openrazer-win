@@ -8,7 +8,7 @@ uses [semantic versioning](https://semver.org/).
 
 ### Added
 
-- **BlackShark V2 Pro (2020)** on receiver `1532:0528`: battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). The percentage is withheld during charging because the receiver can report an inflated reading. Studio displays the active charging state separately from the last reliable reading and records the charge even without a current percentage. The receiver firmware version is reported, and Windows hardware microphone gain is adjustable from 0 to 100. Studio indicates that the physical microphone mute button status is unavailable. Sidetone can be switched on or off and adjusted from 0 to 100; Studio labels it as a last-requested setting because the receiver has no verified readback. The Synapse EQ is processed on the PC.
+- **BlackShark V2 Pro (2020)** on receiver `1532:0528`: battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). Studio rereads the sleep timer after reconnection and disables the timer control while the headset is unreachable. The percentage is withheld during charging because the receiver can report an inflated reading. Studio displays the active charging state separately from the last reliable reading and records the charge even without a current percentage. The receiver firmware version is reported, and Windows hardware microphone gain is adjustable from 0 to 100. Studio indicates that the physical microphone mute button status is unavailable. Sidetone can be switched on or off and adjusted from 0 to 100; Studio labels it as a last-requested setting because the receiver has no verified readback. The Synapse EQ is processed on the PC.
 
 ## [1.8.0] - 2026-12-10
 
