@@ -598,6 +598,9 @@ class RazerDevice:
     def set_playback_volume(self, level: int) -> None:
         self._call('set_playback_volume', int(level))
 
+    def set_host_equalizer(self, direction: str, enabled: bool, preset: str, bands: list) -> None:
+        self._call('set_host_equalizer', {'direction': direction, 'enabled': enabled, 'preset': preset, 'bands': bands})
+
     def set_equalizer(self, enabled: bool) -> None:
         self._call('set_equalizer', bool(enabled))
 

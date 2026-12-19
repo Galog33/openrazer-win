@@ -58,6 +58,26 @@ pub struct AudioEdit {
     pub do_not_disturb: bool,
     pub noise_cancelling: bool,
     pub power_saving: bool,
+    pub host_equalizers: HashMap<String, HostEqEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostEqEdit {
+    pub enabled: bool,
+    pub preset: String,
+    pub bands: Vec<f64>,
+    pub dirty: bool,
+}
+
+impl HostEqEdit {
+    fn read(value: &Value) -> Self {
+        Self {
+            enabled: value["enabled"] == true,
+            preset: value["preset"].as_str().unwrap_or("default").into(),
+            bands: value["bands"].as_array().map(|bands| bands.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),
+            dirty: false,
+        }
+    }
 }
 
 impl AudioEdit {
@@ -74,6 +94,9 @@ impl AudioEdit {
             do_not_disturb: audio["do_not_disturb"] == true,
             noise_cancelling: audio["microphone_noise_cancelling"] == true,
             power_saving: audio["power_saving"] == true,
+            host_equalizers: audio["host_equalizer"].as_object().map(|states| {
+                states.iter().map(|(direction, state)| (direction.clone(), HostEqEdit::read(state))).collect()
+            }).unwrap_or_default(),
         }
     }
 }
@@ -181,7 +204,14 @@ impl DeviceEdit {
         let Some(caps) = detail.caps.as_ref() else { return };
         // The headset is the one holding these, and it can be used without Studio.
         if let Some(audio) = detail.audio.as_ref().filter(|_| !self.recently_touched()) {
-            self.audio = AudioEdit::read(audio);
+            let mut fresh = AudioEdit::read(audio);
+            // APO edits are drafts until Apply, so polling must preserve them.
+            for (direction, draft) in &self.audio.host_equalizers {
+                if draft.dirty {
+                    fresh.host_equalizers.insert(direction.clone(), draft.clone());
+                }
+            }
+            self.audio = fresh;
         }
         if caps["idle_time_requires_connection"] == true && !self.recently_touched() {
             self.idle_minutes = detail.idle_time.map(|s| s as f32 / 60.0).or(self.idle_minutes);

@@ -22,6 +22,9 @@ fn preset_label(preset: &str) -> &'static str {
         "music" => t("Music"),
         "movie" => t("Movie"),
         "custom" => t("Custom"),
+        "mic_boost" => t("Mic Boost"),
+        "broadcast" => t("Broadcast"),
+        "conference" => t("Conference"),
         _ => "—",
     }
 }
@@ -90,6 +93,19 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     // A headset whose equalizer is not worked out (the BlackShark V2 Pro,
     // issue #32) has the rest without an empty column beside it.
     let has_equalizer = !names(&caps["audio"]["equalizer_presets"]).is_empty();
+    if caps["audio"]["host_equalizer"].is_object() {
+        super::device::tab_columns(ui, true, 0.5, |ui, column| {
+            if column == 0 {
+                playback(app, ui, device, &audio);
+                host_equalizer(app, ui, device, &caps, &audio, "playback");
+            } else {
+                microphone(app, ui, device, &audio, &caps);
+                host_equalizer(app, ui, device, &caps, &audio, "microphone");
+            }
+        });
+        receiver(app, ui, device, &audio, &leds);
+        return;
+    }
     super::device::tab_columns(ui, has_equalizer, 0.46, |ui, column| {
         if column == 0 {
             if caps["audio"]["playback_volume"] == true {
@@ -101,6 +117,99 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
             equalizer(app, ui, device, &caps);
         }
     });
+}
+
+fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str) {
+    let serial = device.serial.clone();
+    let config = &caps["audio"]["host_equalizer"];
+    let state = &audio["host_equalizer"][direction];
+    let ready = state["status"] == "ready";
+    let edit = app.edits.entry(serial.clone()).or_default();
+    let Some(draft) = edit.audio.host_equalizers.get_mut(direction) else { return };
+    let Some(presets) = config["presets"][direction].as_object() else { return };
+    let Some(frequencies) = config["frequencies"].as_array() else { return };
+    let title = if direction == "playback" { t("Output equalizer") } else { t("Microphone equalizer") };
+    let low = config["range"][0].as_f64().unwrap_or(-12.0);
+    let high = config["range"][1].as_f64().unwrap_or(12.0);
+    let mut apply = false;
+    widgets::group(ui, title, |g| {
+        if ready {
+            g.intro(t("Windows audio processing through Equalizer APO. Changes take effect after Apply."));
+        } else {
+            g.intro(if state["status"] == "attach" {
+                t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.")
+            } else {
+                t("Install Equalizer APO to use this equalizer.")
+            });
+            g.custom(|ui| {
+                if ui.add(Button::secondary(t("Equalizer APO setup")).small()).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://sourceforge.net/p/equalizerapo/wiki/Documentation/"));
+                }
+            });
+        }
+        draft.dirty |= g.switch(t("Use the equalizer"), "", &mut draft.enabled);
+        let options: Vec<(String, String)> = ["default", "game", "movie", "music", "mic_boost", "broadcast", "conference", "custom"]
+            .into_iter().filter(|preset| presets.contains_key(*preset))
+            .map(|preset| (preset.to_string(), preset_label(preset).to_string())).collect();
+        g.custom(|ui| {
+            widgets::stacked(ui, t("Preset"), |ui| {
+                if widgets::segmented(ui, &options, &mut draft.preset) {
+                    if draft.preset != "custom" {
+                        if let Some(bands) = presets[&draft.preset].as_array() {
+                            draft.bands = bands.iter().filter_map(Value::as_f64).collect();
+                        }
+                    }
+                    draft.dirty = true;
+                }
+            });
+        });
+        g.custom(|ui| {
+            // Use the octave layout of a graphic EQ. On narrow windows split
+            // into two rows so the frequency and dB values remain readable.
+            let count = if ui.available_width() >= 470.0 { 10 } else { 5 };
+            let original_width = ui.spacing().slider_width;
+            ui.spacing_mut().slider_width = 100.0;
+            for start in (0..frequencies.len()).step_by(count) {
+                ui.columns(count, |columns| {
+                    for (offset, column) in columns.iter_mut().enumerate() {
+                        let index = start + offset;
+                        let Some(frequency) = frequencies.get(index).and_then(Value::as_i64) else { continue };
+                        let Some(gain) = draft.bands.get_mut(index) else { continue };
+                        column.push_id(("host-eq", &serial, direction, index), |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(egui::RichText::new(format!("{gain:+.0} {}", t("dB"))).size(12.0));
+                                if ui.add(egui::Slider::new(gain, low..=high).vertical().step_by(1.0).show_value(false)).changed() {
+                                    draft.preset = "custom".into();
+                                    draft.dirty = true;
+                                }
+                                ui.label(egui::RichText::new(band_label(frequency)).size(11.0));
+                            });
+                        });
+                    }
+                });
+            }
+            ui.spacing_mut().slider_width = original_width;
+        });
+        g.custom(|ui| {
+            ui.horizontal(|ui| {
+                if ui.add(Button::secondary(t("Reset bands")).small()).clicked() {
+                    draft.bands.fill(0.0);
+                    draft.preset = "default".into();
+                    draft.dirty = true;
+                }
+                let can_apply = ready && draft.dirty;
+                let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+                apply = ui.add(button.small().enabled(can_apply)).clicked();
+            });
+        });
+    });
+    if apply {
+        let gains: Vec<i64> = draft.bands.iter().map(|gain| gain.round() as i64).collect();
+        let request = json!({"direction": direction, "enabled": draft.enabled, "preset": draft.preset, "bands": gains});
+        draft.dirty = false;
+        edit.touch();
+        app.send(call(&serial, "set_host_equalizer", request));
+    }
 }
 
 fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {

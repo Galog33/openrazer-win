@@ -562,6 +562,8 @@ Windows 主题色，另一只用静态颜色或其他灯效。在 Studio 中选�
 
 BlackShark V2 Pro (2020) 通过接收器 `1532:0528` 进行设置。USB 充电接口 `1532:052e` 单独识别；缺少接收器时，Studio 会提示连接它（[Battery Hub #320](https://github.com/battery-hub/battery-hub/issues/320)）。接收器支持电量、充电状态及休眠定时器（关闭、15、30、45 或 60 分钟）。耳机关机后再次连接时，Studio 会重新读取定时器，耳机可连接时才允许修改。充电时，Studio 显示充电状态，以及上次可靠的电量百分比和测量时间（若有）。接收器可能高估当前电量。支持关闭或设置侧音（0 至 100）。耳机用户已通过实机测试确认能听到麦克风回放，关闭侧音后回放减弱或消失。支持读取接收器固件版本及麦克风硬件输入音量。通过 Windows Core Audio 将麦克风增益（0 至 100）设置到对应的物理接收器。Studio 和 CLI 也可读取并调整对应的 Windows 播放端点音量（0 至 100）。Studio 可直接打开 Windows 音量混合器和声音设置。测试物理静音按钮时，未观察到对应的 HID 输入报告或 Windows 麦克风静音状态变化。Studio 会提示无法读取按钮状态。接收器接受侧音设置命令，但无法读取当前数值，因此 Studio 显示上次请求的设置（初始为关闭、50）。USB 抓包确认 Synapse 4 的扬声器和麦克风均衡器由电脑处理。
 
+Studio 提供独立的耳机输出和麦克风十段均衡器（31 Hz–16 kHz，±12 dB），包括自主设计的预设、自定义曲线、重置和应用按钮。安装 [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)，在设备选择器中启用两个 BlackShark 音频端点，并启用其 Windows 音频增强。OpenRazer 在现有 APO 配置开头添加仅针对相应设备的配置文件引用，保留原有滤波器；正增益会自动预留余量。处理适用于通过 Windows 系统效果的共享模式音频，独占模式及 ASIO 可能绕过处理。未启用 APO 时，Studio 会显示设置说明。
+
 ### BlackShark V2 HyperSpeed
 
 Windows 称它为 **Razer BlackShark V2 HS 2.4**：在 USB 接收器上是 `1532:0565`，

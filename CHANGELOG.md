@@ -10,6 +10,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)** on receiver `1532:0528`: The USB charging interface `1532:052e` is recognised and prompts for the wireless receiver when it is missing. Supported settings include battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). Studio rereads the sleep timer after reconnection and disables the timer control while the headset is unreachable. The percentage is withheld during charging because the receiver can report an inflated reading. Studio displays the active charging state separately from the last reliable reading and records the charge even without a current percentage. The receiver firmware version is reported, and Windows hardware microphone gain is adjustable from 0 to 100. Studio and the CLI control the matching Windows output volume with live readback, and Studio opens the Windows volume mixer and sound settings. Studio indicates that the physical microphone mute button status is unavailable. Sidetone can be switched on or off and adjusted from 0 to 100; Studio labels it as a last-requested setting because the receiver has no verified readback. Apply sits to the right of the level value and is enabled only while sidetone is on. The Synapse EQ is processed on the PC.
 
+- **BlackShark V2 Pro (2020)**: Separate ten-band Windows output and microphone equalizers through optional Equalizer APO, with presets, custom bands, reset, Apply, and boost headroom. Curves are scoped to the receiver’s own Windows endpoints.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

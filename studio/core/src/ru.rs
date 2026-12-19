@@ -2,6 +2,16 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Output equalizer", "Эквалайзер наушников"),
+    ("Microphone equalizer", "Эквалайзер микрофона"),
+    ("Mic Boost", "Усиление микрофона"),
+    ("Broadcast", "Трансляция"),
+    ("Conference", "Конференция"),
+    ("Windows audio processing through Equalizer APO. Changes take effect after Apply.", "Обработка звука Windows через Equalizer APO. Изменения вступят в силу после применения."),
+    ("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.", "Подключите Equalizer APO к этому аудиоустройству в Device Selector и включите улучшения звука Windows."),
+    ("Install Equalizer APO to use this equalizer.", "Установите Equalizer APO, чтобы использовать эквалайзер."),
+    ("Equalizer APO setup", "Настройка Equalizer APO"),
+    ("Reset bands", "Сбросить полосы"),
     ("{} of {}", "{} — {}"),
     // -- the daemon --------------------------------------------------------------
     ("The daemon is not on this computer: there is no openrazer-win.exe beside this program or on PATH, and no Python with openrazer-win installed in it.", "Демона нет на этом компьютере: рядом с программой и в PATH нет openrazer-win.exe, и нет Python с установленным openrazer-win."),

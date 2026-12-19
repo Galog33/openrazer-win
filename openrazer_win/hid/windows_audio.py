@@ -89,6 +89,10 @@ class _WindowsEndpointVolume:
             raise HidError('Could not identify one {0} endpoint for the headset'.format(self.name))
         return matches[0]
 
+    def endpoint_id(self) -> str:
+        """Resolve the Windows audio endpoint belonging to this USB receiver."""
+        return self._endpoint_id()
+
     @contextmanager
     def _volume(self):
         if sys.platform != 'win32':

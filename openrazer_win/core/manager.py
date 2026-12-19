@@ -362,7 +362,10 @@ class DeviceManager:
             microphone = factory(control) if factory is not None else None
             factory = getattr(self.backend, 'playback_volume', None)
             playback = factory(control) if factory is not None else None
-            return BlackShark2020Device(meta, channel, self.persistence, microphone=microphone, playback=playback)
+            factory = getattr(self.backend, 'host_equalizer', None)
+            equalizer = factory(control) if factory is not None else None
+            return BlackShark2020Device(meta, channel, self.persistence, microphone=microphone,
+                                       playback=playback, equalizer=equalizer)
         if meta.pid in blackshark.PRODUCT_IDS:
             return self._build_blackshark(meta, infos)
         if meta.pid in blackshark_v2pro.PRODUCT_IDS:

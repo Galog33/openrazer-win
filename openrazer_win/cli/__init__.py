@@ -124,6 +124,9 @@ Examples:
   openrazer-win headset eq game          flat, game, music, movie or custom;
                                          on the V3 X: default, game, music, movie
   openrazer-win headset eq off
+  openrazer-win headset output-eq game  Windows EQ via Equalizer APO
+  openrazer-win headset mic-eq broadcast
+  openrazer-win headset mic-eq off      turn off just the microphone EQ
   openrazer-win headset eq -3,0,0,0,0,0,0,2,3,3
                                          your own curve: ten bands, -9 to 6 dB;
                                          on the V3 X it is the curve of the preset
@@ -1039,6 +1042,12 @@ def _show_headset(device) -> None:
         per_preset = device.capabilities['audio'].get('equalizer_curve_per_preset')
         print('  {0}   {1}'.format('its curve' if per_preset else 'custom EQ',
                                  ' '.join(str(g) for g in audio['equalizer_bands'])))
+    for direction, state in audio.get('host_equalizer', {}).items():
+        if state['status'] != 'ready':
+            print('  {0} EQ  Equalizer APO setup required'.format(direction))
+        else:
+            print('  {0} EQ  {1} ({2})'.format(direction, state['preset'] if state['enabled'] else 'off',
+                                                 ' '.join(str(gain) for gain in state['bands'])))
     for key, label in (('do_not_disturb', 'do not disturb'),
                        ('microphone_noise_cancelling', 'noise cancelling'),
                        ('power_saving', 'power saving')):
@@ -1074,6 +1083,20 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
                 device.set_equalizer_bands([int(gain) for gain in value.split(',')])
             else:
                 device.set_equalizer_preset(value)
+        elif setting in ('output-eq', 'mic-eq'):
+            direction = 'playback' if setting == 'output-eq' else 'microphone'
+            config = device.capabilities['audio'].get('host_equalizer')
+            current = device.audio.get('host_equalizer', {}).get(direction)
+            if not config or not current:
+                raise CliError('This headset does not expose a Windows equalizer')
+            if value in ('on', 'off'):
+                device.set_host_equalizer(direction, value == 'on', current['preset'], current['bands'])
+            elif ',' in value:
+                device.set_host_equalizer(direction, True, 'custom', [int(gain) for gain in value.split(',')])
+            elif value in config['presets'][direction]:
+                device.set_host_equalizer(direction, True, value, config['presets'][direction][value])
+            else:
+                raise CliError('Choose an equalizer preset, ten gains, on or off')
         elif setting == 'mic-volume':
             device.set_microphone_volume(int(value))
         elif setting == 'output-volume':
@@ -1770,7 +1793,7 @@ def build_parser() -> argparse.ArgumentParser:
                   formatter_class=argparse.RawDescriptionHelpFormatter,
                   epilog=HEADSET_HELP)
     headset.add_argument('setting', nargs='?',
-                         choices=('sidetone', 'mic-volume', 'output-volume', 'eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
+                         choices=('sidetone', 'mic-volume', 'output-volume', 'eq', 'output-eq', 'mic-eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
                                   'trace'))
     headset.add_argument('value', nargs='?')
     headset.add_argument('--device', '-d')

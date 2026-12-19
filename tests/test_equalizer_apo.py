@@ -1,0 +1,98 @@
+"""Verify the managed APO configuration without changing a real audio endpoint."""
+import pytest
+
+from openrazer_win.hid.base import HidError
+from openrazer_win.hid.equalizer_apo import EqualizerApo, PRESETS, default_settings, render_config, validate
+
+OUTPUT = "{63a0424b-1177-41e1-9e83-31016253c125}"
+MIC = "{2431e7a5-775b-4195-a34c-691d02ac745e}"
+
+
+class Endpoint:
+    def __init__(self, guid):
+        self.guid = guid
+
+    def endpoint_id(self):
+        return "{0.0.0.00000000}." + self.guid
+
+
+def setting(direction, preset):
+    return {"enabled": True, "preset": preset, "bands": list(PRESETS[direction][preset])}
+
+
+@pytest.fixture
+def apo(tmp_path):
+    main = tmp_path / "config.txt"
+    original = b"\xef\xbb\xbf# user settings\r\nDevice: other speaker\r\nPreamp: -1 dB\r\n"
+    main.write_bytes(original)
+    adapter = EqualizerApo(Endpoint(OUTPUT), Endpoint(MIC), lambda: tmp_path, lambda *_: True)
+    return adapter, main, original
+
+
+def test_independent_scoped_equalizers_preserve_config(apo):
+    adapter, main, original = apo
+    playback = setting("playback", "movie")
+    microphone = setting("microphone", "conference")
+    adapter.apply("playback", playback)
+    adapter.apply("microphone", microphone)
+    adapter.apply("playback", playback)
+    config = main.read_bytes()
+    assert config.startswith(b"\xef\xbb\xbf")
+    assert config.endswith(original[3:])
+    assert config.count(b"Include: ") == 2
+    output = main.with_name("openrazer-blackshark-2020-playback.txt").read_bytes()
+    mic = main.with_name("openrazer-blackshark-2020-microphone.txt").read_bytes()
+    assert b"Device: " + OUTPUT.encode() in output and MIC.encode() not in output
+    assert b"Device: " + MIC.encode() in mic and OUTPUT.encode() not in mic
+    assert b"Preamp: -3 dB" in output and b"GraphicEQ: 31 3; 63 3" in output
+    assert adapter.status("playback") == dict(playback, status="ready")
+    assert adapter.status("microphone") == dict(microphone, status="ready")
+    adapter.apply("playback", dict(playback, enabled=False))
+    assert b"GraphicEQ:" not in main.with_name("openrazer-blackshark-2020-playback.txt").read_bytes()
+    assert adapter.status("microphone") == dict(microphone, status="ready")
+    assert main.read_bytes() == config
+
+
+def test_missing_or_unattached_apo_does_not_write(apo):
+    adapter, main, original = apo
+    adapter.attached = lambda *_: False
+    assert adapter.status("playback")["status"] == "attach"
+    with pytest.raises(HidError):
+        adapter.apply("playback", setting("playback", "music"))
+    assert list(main.parent.iterdir()) == [main]
+    assert main.read_bytes() == original
+    main.unlink()
+    assert adapter.status("microphone")["status"] == "missing"
+
+
+@pytest.mark.parametrize("changes", [
+    {"direction": "../other"}, {"enabled": 1}, {"preset": "conference"},
+    {"bands": [0] * 9}, {"bands": [13] * 10}, {"bands": [True] * 10},
+    {"bands": [float("nan")] * 10}, {"bands": [1] * 10},
+])
+def test_invalid_requests(changes):
+    value = dict(default_settings(), **changes)
+    direction = value.pop("direction", "playback")
+    with pytest.raises(HidError):
+        validate(direction, value)
+
+
+def test_positive_boost_headroom_and_exact_frequency_list():
+    settings = validate("playback", {"enabled": True, "preset": "custom", "bands": [-12, 12] + [0] * 8})
+    result = render_config(OUTPUT, settings)
+    assert b"Preamp: -12 dB" in result
+    assert b"GraphicEQ: 31 -12; 63 12; 125 0; 250 0; 500 0; 1000 0; 2000 0; 4000 0; 8000 0; 16000 0\n" in result
+
+
+def test_unmanaged_filename_and_displaced_include_are_rejected(apo):
+    adapter, main, original = apo
+    managed = main.with_name("openrazer-blackshark-2020-playback.txt")
+    managed.write_bytes(b"existing user file")
+    with pytest.raises(HidError):
+        adapter.apply("playback", setting("playback", "movie"))
+    assert managed.read_bytes() == b"existing user file"
+    managed.unlink()
+    main.write_bytes(original + b"Include: openrazer-blackshark-2020-playback.txt\n")
+    with pytest.raises(HidError):
+        adapter.apply("playback", setting("playback", "movie"))
+    assert not managed.exists()

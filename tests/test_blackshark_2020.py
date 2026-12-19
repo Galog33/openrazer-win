@@ -33,6 +33,7 @@ def test_protocol_and_device_detection(rig):
     assert caps["audio"]["sidetone_max"] == 100
     assert caps["audio"]["sidetone_readback"] is False
     assert caps["audio"]["playback_volume"] is True
+    assert len(caps["audio"]["host_equalizer"]["frequencies"]) == 10
     assert caps["audio"]["microphone_mute_readback"] is False
     assert caps["idle_time_choices"] == [0, 900, 1800, 2700, 3600]
     assert protocol.battery_request() == bytes.fromhex("ff 0a 00 fd 04 12 f1 02 05").ljust(64, b"\x00")
@@ -40,6 +41,18 @@ def test_protocol_and_device_detection(rig):
     assert device.is_charging() is False
     assert len(fake.feature_reports) == 1
     assert fake.feature_reports[0][0] == fake.headset_info
+
+
+def test_host_equalizer_independent_of_headset_controls(rig):
+    device, fake = rig
+    bands = [-6, -6, 0, 0, 0, 0, 0, 0, 0, 0]
+    device.set_host_equalizer({"direction": "playback", "enabled": True, "preset": "custom", "bands": bands})
+    audio = device.get_audio()["host_equalizer"]
+    assert audio["playback"] == {"enabled": True, "preset": "custom", "bands": bands, "status": "ready"}
+    assert audio["microphone"]["enabled"] is False
+    assert fake.headset.sidetone_gain == 0xc0
+    with pytest.raises(DeviceError):
+        device.set_host_equalizer({"direction": "microphone", "enabled": True, "preset": "game", "bands": bands})
 
 
 def test_charging_interface_requires_receiver_without_a_duplicate_device(tmp_path):
@@ -172,8 +185,9 @@ def test_sidetone_captured_gain(level, gain):
 
 def test_sidetone_uses_last_requested_setting_and_restores_level(rig):
     device, fake = rig
-    assert device.get_audio() == {"connected": True, "sidetone": False, "sidetone_level": 50,
-                                  "microphone_volume": 100, "playback_volume": 100}
+    audio = device.get_audio()
+    assert {key: audio[key] for key in ("connected", "sidetone", "sidetone_level", "microphone_volume", "playback_volume")} == {
+        "connected": True, "sidetone": False, "sidetone_level": 50, "microphone_volume": 100, "playback_volume": 100}
     assert len(fake.feature_reports) == 1  # discovering the controls must not change the setting
     device.set_sidetone_level(75)
     assert fake.headset.sidetone_gain == 0xe3

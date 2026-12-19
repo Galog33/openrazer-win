@@ -6,6 +6,7 @@ from typing import Callable, Optional, TypeVar
 
 from ..devices.recipes import NotSupported
 from ..hid.base import HidError
+from ..hid import equalizer_apo
 from ..protocol import blackshark_2020 as protocol
 from .blackshark import BlackSharkDevice
 from .device import DeviceError
@@ -17,10 +18,11 @@ Status = TypeVar("Status")
 
 
 class BlackShark2020Device(BlackSharkDevice):
-    def __init__(self, info, channel, persistence=None, microphone=None, playback=None):
+    def __init__(self, info, channel, persistence=None, microphone=None, playback=None, equalizer=None):
         super().__init__(info, channel, persistence)
         self.microphone = microphone
         self.playback = playback
+        self.host_equalizer = equalizer
         self._battery: Optional[protocol.BatteryStatus] = None
         self._battery_at = 0.0
 
@@ -56,6 +58,8 @@ class BlackShark2020Device(BlackSharkDevice):
                                "equalizer_presets": [],
                                "equalizer_frequencies": [],
                                "dongle_led_modes": []})
+            if self.host_equalizer is not None:
+                caps["audio"]["host_equalizer"] = equalizer_apo.capabilities()
             caps["transport"]["wait_us"] = int(self.channel.wait * 1_000_000)
             self._capabilities = caps
         return self._capabilities
@@ -83,7 +87,23 @@ class BlackShark2020Device(BlackSharkDevice):
                     audio["playback_volume"] = self.playback.get_level()
                 except HidError:
                     pass
+            if self.host_equalizer is not None:
+                audio["host_equalizer"] = {
+                    direction: self.host_equalizer.status(direction) for direction in equalizer_apo.PRESETS
+                }
             return audio
+
+    def set_host_equalizer(self, request: dict) -> None:
+        if self.host_equalizer is None:
+            raise NotSupported("The Windows equalizer is unavailable")
+        if not isinstance(request, dict):
+            raise DeviceError("Expected equalizer settings")
+        with self._lock:
+            self._status()
+            try:
+                self.host_equalizer.apply(request.get("direction"), request)
+            except HidError as error:
+                raise DeviceError(str(error)) from error
 
     def set_playback_volume(self, level: int) -> None:
         level = int(level)

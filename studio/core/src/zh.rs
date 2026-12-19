@@ -2,6 +2,16 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Output equalizer", "耳机均衡器"),
+    ("Microphone equalizer", "麦克风均衡器"),
+    ("Mic Boost", "麦克风增强"),
+    ("Broadcast", "广播"),
+    ("Conference", "会议"),
+    ("Windows audio processing through Equalizer APO. Changes take effect after Apply.", "通过 Equalizer APO 处理 Windows 音频。点击应用后更改生效。"),
+    ("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.", "在 Equalizer APO 的设备选择器中启用此耳机音频端点，并启用 Windows 音频增强。"),
+    ("Install Equalizer APO to use this equalizer.", "请安装 Equalizer APO 以使用均衡器。"),
+    ("Equalizer APO setup", "Equalizer APO 设置"),
+    ("Reset bands", "重置频段"),
     ("{} of {}", "{} / {}"),
     ("The daemon is not on this computer: there is no openrazer-win.exe beside this program or on PATH, and no Python with openrazer-win installed in it.", "此计算机上没有后台服务：此程序旁和 PATH 中都没有 openrazer-win.exe，也没有安装了 openrazer-win 的 Python。"),
     ("the daemon is not running", "后台服务未运行"),

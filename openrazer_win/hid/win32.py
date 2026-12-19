@@ -475,6 +475,10 @@ class Win32HidBackend:
         from .windows_audio import WindowsPlaybackVolume
         return WindowsPlaybackVolume(info)
 
+    def host_equalizer(self, info: HidDeviceInfo):
+        from .equalizer_apo import EqualizerApo
+        return EqualizerApo(self.playback_volume(info), self.capture_volume(info))
+
     def open_input(self, info: HidDeviceInfo) -> Win32InputReader:
         """Open a collection for reading its input reports.
 

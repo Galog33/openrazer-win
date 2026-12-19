@@ -85,6 +85,7 @@ DEVICE_METHODS = {
     'get_low_battery_threshold', 'set_low_battery_threshold',
     # sound
     'get_audio', 'get_microphone_muted', 'set_microphone_volume', 'set_playback_volume', 'set_sidetone', 'set_sidetone_level',
+    'set_host_equalizer',
     'set_equalizer', 'set_equalizer_preset', 'set_equalizer_bands',
     'set_do_not_disturb', 'set_dongle_led',
     'set_microphone_noise_cancelling', 'set_power_saving', 'get_trace',

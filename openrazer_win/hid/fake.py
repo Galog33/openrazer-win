@@ -15,6 +15,7 @@ from typing import Optional
 from ..protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x
 from ..protocol.report import REPORT_SIZE, RazerReport, Status, calculate_crc
 from .base import HidDeviceInfo, HidError
+from . import equalizer_apo
 
 _SERIAL_COUNTER = itertools.count(1)
 
@@ -115,6 +116,17 @@ class FakePlaybackVolume:
         self.level = level
 
 
+class FakeHostEqualizer:
+    def __init__(self):
+        self.settings = {direction: equalizer_apo.default_settings() for direction in equalizer_apo.PRESETS}
+
+    def status(self, direction):
+        return dict(self.settings[direction], status="ready")
+
+    def apply(self, direction, settings):
+        self.settings[direction] = equalizer_apo.validate(direction, settings)
+
+
 class FakeBlackShark2020:
     def __init__(self):
         # The default status mirrors the actual captured headset reply.
@@ -128,6 +140,7 @@ class FakeBlackShark2020:
         self.sidetone_gain = 0xc0
         self.microphone_level = 100
         self.playback = FakePlaybackVolume()
+        self.equalizer = FakeHostEqualizer()
 
     def get_level(self) -> int:
         return self.microphone_level
@@ -1203,6 +1216,12 @@ class FakeHidBackend:
         for device in self.devices:
             if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
                 return device.headset.playback
+        return None
+
+    def host_equalizer(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset.equalizer
         return None
 
     def open_input(self, info: HidDeviceInfo) -> FakeInputReader:
