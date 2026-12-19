@@ -60,7 +60,10 @@ def battery_reply(report: bytes) -> Optional[BatteryStatus]:
         return None
     state = report[11]
     voltage = int.from_bytes(report[12:14], "big")
-    charging = True if state == 9 else False if state in (1, 2, 3, 6) else None
+    # On a real receiver, connecting the cable produced state 8 before
+    # state 9. Both are on the charger; the raw level rose from 50 to 80
+    # within seconds of connection, without a corresponding real charge.
+    charging = True if state in (8, 9) else False if state in (1, 2, 3, 6) else None
     # The receiver can report an inflated level as soon as charging starts.
     level = report[14] if voltage and report[14] <= 100 and charging is not True else None
     return BatteryStatus(state, voltage, level, charging if voltage else None)

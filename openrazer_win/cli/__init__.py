@@ -1012,8 +1012,15 @@ def _show_headset(device) -> None:
     if not audio['connected']:
         print('  switched off, or out of range of its receiver')
         return
-    print('  battery     {0}%{1}'.format(
-        device.battery_level, ' (charging)' if device.is_charging else ''))
+    charging = device.is_charging
+    try:
+        level = device.battery_level
+    except (DeviceError, RpcError):
+        if not charging:
+            raise
+        print('  battery     charging (percentage unavailable)')
+    else:
+        print('  battery     {0}%{1}'.format(level, ' (charging)' if charging else ''))
     # Not every headset has every setting: one it lacks is not in what it reports.
     if 'microphone_muted' in audio:
         print('  microphone  {0}'.format('muted' if audio['microphone_muted'] else 'on'))

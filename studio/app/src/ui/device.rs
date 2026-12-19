@@ -658,7 +658,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapsho
 
 /// "Charged to 98%, 3 h ago", while it isn't charging again.
 fn last_charged(device: &Device, snap: &Snapshot) -> Option<String> {
-    let charging = snap.details.get(&device.serial).is_some_and(|d| d.charging == Some(true) && d.battery_seen.is_none());
+    let charging = snap.details.get(&device.serial).is_some_and(|d| d.charging == Some(true));
     let charge = snap.batteries.charges.get(&super::battery::key(snap, device)).filter(|_| !charging)?;
     charge.text(crate::batterylog::now())
 }
@@ -684,10 +684,12 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                         ui.label(RichText::new(format!("{level:.0}%")).font(theme::heavy(40.0)).color(colour));
                         ui.vertical(|ui| {
                             ui.add_space(12.0);
-                            match detail.battery_seen {
-                                Some(at) => ui.label(RichText::new(tf("last reported {}", &[&crate::batterylog::ago(at, crate::batterylog::now())])).color(TEXT_FAINT)),
-                                None => ui.label(RichText::new(if charging { t("charging") } else { t("on battery") }).color(TEXT_DIM)),
-                            };
+                            if charging || detail.battery_seen.is_none() {
+                                ui.label(RichText::new(if charging { t("charging") } else { t("on battery") }).color(TEXT_DIM));
+                            }
+                            if let Some(at) = detail.battery_seen {
+                                ui.label(RichText::new(tf("last reported {}", &[&crate::batterylog::ago(at, crate::batterylog::now())])).color(TEXT_FAINT));
+                            }
                         });
                     });
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
@@ -699,6 +701,9 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                     }
                 }
                 None => {
+                    if detail.charging == Some(true) {
+                        ui.label(widgets::dim(t("charging")));
+                    }
                     ui.label(widgets::dim(t("Not reported yet.")));
                 }
             });

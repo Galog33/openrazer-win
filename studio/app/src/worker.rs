@@ -535,7 +535,10 @@ impl Worker {
                 self.update(serial, |d| {
                     d.battery = shown;
                     d.battery_seen = seen;
-                    d.charging = charging.or(d.charging);
+                    // This is the current power state, independent of whether
+                    // a current percentage is available. Do not retain an old
+                    // charging flag when the receiver stops answering.
+                    d.charging = charging;
                 });
             }
             if settings {

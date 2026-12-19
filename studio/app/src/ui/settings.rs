@@ -248,6 +248,7 @@ fn tray(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             let listed = snap.devices.iter().any(|device| battery::key(snap, device) == entry.key);
             let level = entry.level.map_or("—".to_string(), |level| format!("{level:.0}%"));
             let state = match entry.seen {
+                Some(at) if entry.charging => format!("{level}, {}, {}", t("charging"), crate::batterylog::ago(at, crate::batterylog::now())),
                 Some(at) if !entry.live => format!("{level}, {}", crate::batterylog::ago(at, crate::batterylog::now())),
                 _ if entry.charging => format!("{level}, {}", t("charging")),
                 _ => level,

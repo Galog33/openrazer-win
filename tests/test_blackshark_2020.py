@@ -74,11 +74,12 @@ def test_stale_reply_needs_a_fresh_query(rig):
     assert len(fake.feature_reports) == 2
 
 
-def test_charging_hides_unreliable_level(rig):
+@pytest.mark.parametrize("state,raw_level", [(8, 50), (9, 80)])
+def test_charging_hides_unreliable_level(rig, state, raw_level):
     device, fake = rig
     reply = bytearray(CAPTURED)
-    reply[11] = 9
-    reply[14] = 80
+    reply[9:12] = bytes([5, 3, state])
+    reply[14] = raw_level
     fake.headset.reply = bytes(reply)
     with pytest.raises(DeviceError, match="unavailable"):
         device.get_battery_level()
@@ -161,6 +162,20 @@ def test_sidetone_cli_uses_zero_as_off_and_has_no_equalizer(capsys):
     assert "off (last requested value" in output
     assert "mic volume  81%" in output
     assert "equalizer" not in output
+
+
+def test_headset_cli_shows_other_settings_while_charging(capsys):
+    from openrazer_win.cli import _show_headset
+    from openrazer_win.client import DeviceManager as Client
+    fake = FakeRazerDevice(0x0528, "BlackShark V2 Pro", headset=True)
+    fake.headset.reply = bytes.fromhex("ff 0f 05 fe 12 04 1f 08 05 05 03 09 0f 70 50 33").ljust(64, b"\x00")
+    with Client(direct=True, hid_backend=FakeHidBackend([fake])) as manager:
+        device, = manager.devices
+        _show_headset(device)
+    output = capsys.readouterr().out
+    assert "charging (percentage unavailable)" in output
+    assert "mic volume  100%" in output
+    assert "turns off" in output
 
 
 def test_microphone_gain_readback_and_invalid_level(rig):

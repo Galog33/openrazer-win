@@ -468,6 +468,9 @@ impl App {
         if let Some(level) = detail.and_then(|d| d.battery) {
             line = format!("{line} · {level:.0}%");
         }
+        if detail.is_some_and(|d| d.charging == Some(true)) {
+            line.push_str(" ⚡");
+        }
         let sub = widgets::galley_fit(ui, &line, theme::body(11.5), TEXT_FAINT, width);
         painter.galley(pos2(x, rect.center().y + 1.0), sub, TEXT_FAINT);
         response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&device.name).clicked()

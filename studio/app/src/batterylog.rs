@@ -179,10 +179,22 @@ impl BatteryLog {
                 let charged = self.charges.entry(key).or_default().observe(level.round().clamp(1.0, 100.0) as u8, charging, at);
                 (Some(level), None, moved || charged)
             }
-            _ => match self.devices.get(&key) {
-                Some(last) => (Some(last.level), Some(last.at), false),
-                None => (level, None, false),
-            },
+            _ => {
+                // Some headsets report charging without a reliable percentage.
+                // Record that a charge began without storing a fictitious level.
+                let changed = if charging {
+                    let charge = self.charges.entry(key.clone()).or_default();
+                    let changed = charge.state != State::Charging;
+                    charge.state = State::Charging;
+                    changed
+                } else {
+                    false
+                };
+                match self.devices.get(&key) {
+                    Some(last) => (Some(last.level), Some(last.at), changed),
+                    None => (level, None, changed),
+                }
+            }
         }
     }
 
@@ -230,6 +242,20 @@ mod tests {
         assert!(log.take("A", "Mouse", 1, Some(55.0), false, 100).2);
         assert!(!log.take("A", "Mouse", 1, Some(55.2), false, 130).2);
         assert!(log.take("A", "Mouse", 1, Some(54.0), false, 160).2);
+    }
+
+    #[test]
+    fn charging_without_a_percentage_preserves_the_last_reading() {
+        let mut log = BatteryLog::default();
+        log.take("A", "Headset", 0x0528, Some(50.0), false, 100);
+        assert_eq!(log.take("A", "Headset", 0x0528, None, true, 200), (Some(50.0), Some(100), true));
+        assert_eq!(log.charges["A"].state, State::Charging);
+        assert_eq!(log.take("A", "Headset", 0x0528, None, true, 220), (Some(50.0), Some(100), false));
+        log.take("A", "Headset", 0x0528, Some(80.0), false, 300);
+        log.take("A", "Headset", 0x0528, Some(75.0), false, 900);
+        assert_eq!(log.charges["A"].level, 75);
+        assert_eq!(log.take("B", "Headset", 0x0528, None, true, 1000), (None, None, true));
+        assert!(!log.devices.contains_key("B"));
     }
 
     #[test]

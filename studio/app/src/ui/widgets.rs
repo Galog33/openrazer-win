@@ -170,10 +170,16 @@ pub fn device_glyph(painter: &egui::Painter, rect: Rect, kind: &str, colour: Col
 /// Always the same width, so whatever follows it stays put.
 /// The battery of `detail`: as it is now, or faint, as it last was.
 pub fn battery_of(ui: &mut Ui, detail: &crate::worker::Detail) {
-    let Some(level) = detail.battery else { return };
+    let charging = detail.charging == Some(true);
+    let Some(level) = detail.battery else {
+        if charging {
+            ui.label(RichText::new("⚡").color(ACCENT)).on_hover_text(t("charging"));
+        }
+        return;
+    };
     match detail.battery_seen {
         None => {
-            battery(ui, level, detail.charging.unwrap_or(false));
+            battery(ui, level, charging);
         }
         Some(at) => {
             let (rect, response) = ui.allocate_exact_size(vec2(74.0, 20.0), Sense::hover());
@@ -181,8 +187,14 @@ pub fn battery_of(ui: &mut Ui, detail: &crate::worker::Detail) {
             let body = Rect::from_min_size(pos2(rect.left(), rect.center().y - 6.5), vec2(24.0, 13.0));
             painter.rect_stroke(body, CornerRadius::same(3), Stroke::new(1.2_f32, TEXT_FAINT), StrokeKind::Inside);
             painter.rect_filled(Rect::from_min_size(pos2(body.right() + 1.0, body.center().y - 3.0), vec2(2.5, 6.0)), CornerRadius::same(1), TEXT_FAINT);
-            painter.text(pos2(body.right() + 9.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("{level:.0}%"), theme::bold(12.5), TEXT_FAINT);
-            response.on_hover_text(tf("Last reported {}: the device is not answering now", &[&crate::batterylog::ago(at, crate::batterylog::now())]));
+            let text = format!("{level:.0}%{}", if charging { " ⚡" } else { "" });
+            painter.text(pos2(body.right() + 9.0, rect.center().y), egui::Align2::LEFT_CENTER, text, theme::bold(12.5), TEXT_FAINT);
+            let when = crate::batterylog::ago(at, crate::batterylog::now());
+            response.on_hover_text(if charging {
+                format!("{}, {}", t("charging"), tf("last reported {}", &[&when]))
+            } else {
+                tf("Last reported {}: the device is not answering now", &[&when])
+            });
         }
     }
 }
