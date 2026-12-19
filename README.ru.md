@@ -10,7 +10,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/openrazer-win)](https://pypi.org/project/openrazer-win/)
-[![Devices: 295](https://img.shields.io/badge/devices-295-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
+[![Devices: 296](https://img.shields.io/badge/devices-296-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
 
 [Документация](https://ar4ikov.github.io/openrazer-win/) ·
 [Поддерживаемые устройства](https://ar4ikov.github.io/openrazer-win/#devices) ·
@@ -32,7 +32,7 @@
 устройств транспилируются прямо из исходников апстрима на C**. Поэтому все 282 USB-устройства,
 известные OpenRazer, ведут себя здесь так же, как в Linux. К ним добавлены Pro Type Ultra и Basilisk
 V4 Pro из pull request в апстрим, которые ещё ждут рассмотрения, Bluetooth-гарнитура, до которой
-апстрим добраться не может вообще, BlackShark V2 HyperSpeed, BlackShark V2 Pro (2023), BlackShark V3 X
+апстрим добраться не может вообще, BlackShark V2 HyperSpeed, BlackShark V2 Pro (2020 и 2023), BlackShark V3 X
 HyperSpeed и Barracuda X.
 
 <p align="center"><img src="docs/images/studio-lighting.png" alt="OpenRazer Studio: клавиатура BlackWidow, нарисованная по собственной фотографии модели и подсвеченная по клавишам слоями" width="860"></p>
@@ -508,13 +508,13 @@ USB-интерфейс. Windows показывает каждый интерфе
 | Гарнитуры (протокол Kraken) | 8 |
 | Гарнитуры (Bluetooth LE) | 1 |
 | Гарнитуры (BlackShark V2 HyperSpeed) | 2 |
-| Гарнитуры (BlackShark V2 Pro, 2023) | 1 |
+| Гарнитуры (BlackShark V2 Pro, 2020/2023) | 2 |
 | Гарнитуры (BlackShark V3 X HyperSpeed) | 4 |
 | Гарнитуры (Barracuda X) | 1 |
 | Коврики | 8 |
 | Кейпады | 7 |
 | Корпуса для eGPU | 2 |
-| **Всего** | **295** |
+| **Всего** | **296** |
 
 **DeathAdder 3.5G** и его версии Black сначала нужен драйвер. Настройки они получают USB-запросом,
 который стандартный драйвер Windows не отправляет. `openrazer-win driver install` (или кнопка
@@ -618,6 +618,10 @@ Razer. Но ни в одном перехваченном здесь обмен�
 а для несопряжённого LE-подключения Windows не создаёт узел устройства. Сканирование занимает несколько
 секунд, поэтому эфир сканируется гораздо реже, чем шина USB, и пропущенное объявление не считается
 отключением устройства.
+
+### BlackShark V2 Pro (2020)
+
+BlackShark V2 Pro (2020), приёмник `1532:0528`: уровень заряда, состояние зарядки и таймер отключения (выкл., 15, 30, 45 или 60 минут). Во время зарядки процент недоступен. Настройки звука для этого протокола не реализованы.
 
 ### BlackShark V2 HyperSpeed
 

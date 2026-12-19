@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **BlackShark V2 Pro (2020)** on receiver `1532:0528`: battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). The percentage is withheld during charging because the receiver can report an inflated reading. Audio settings remain unsupported.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

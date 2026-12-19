@@ -449,16 +449,20 @@ class FeatureChannel:
         self._lock = threading.Lock()
         self._handle = None
 
-    def exchange(self, report: bytes) -> bytes:
-        """Send `report` and return what the device holds for its report id after."""
+    def exchange(self, report: bytes, *, accept=None, max_reads: int = 1) -> bytes:
+        """Send once, then read until the reply is accepted or the read limit is reached."""
         with self._lock:
             try:
                 if self._handle is None:
                     self._handle = self._backend.open(self.info)
                 length = self.info.feature_length
                 self._handle.send_feature_report(report.ljust(length, b'\x00'))
-                time.sleep(self.wait)
-                return self._handle.get_feature_report(length, report[0])
+                for _ in range(max(1, max_reads)):
+                    time.sleep(self.wait)
+                    reply = self._handle.get_feature_report(length, report[0])
+                    if accept is None or accept(reply):
+                        break
+                return reply
             except (HidError, OSError):
                 # The receiver was pulled out, say.  Start afresh next time.
                 self._close()

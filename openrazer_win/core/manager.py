@@ -11,9 +11,11 @@ from ..devices.recipes import RecipeTable, get_recipes
 from ..hid import get_backend
 from .. import usbfilter
 from ..protocol import barracuda, blackshark, blackshark_v2pro, blackshark_v3x, razer_ble
+from ..protocol import blackshark_2020
 from ..protocol.report import VENDOR_ID
 from .barracuda import BarracudaDevice
 from .blackshark import BlackSharkDevice
+from .blackshark_2020 import BlackShark2020Device
 from .blackshark_v2pro import BlackSharkV2ProDevice
 from .blackshark_v3x import BlackSharkV3XDevice
 from .deathadder35g import DeathAdder35GDevice
@@ -342,6 +344,17 @@ class DeviceManager:
     def _build(self, meta: DeviceInfo, infos: list) -> Optional[RazerDevice]:
         if meta.pid in self.recipes.kraken_pids:
             return self._build_kraken(meta, infos)
+        if meta.pid == blackshark_2020.PID_WIRELESS:
+            control = next((info for info in infos
+                            if info.interface == blackshark_2020.INTERFACE
+                            and info.usage_page == blackshark_2020.USAGE_PAGE
+                            and info.usage == blackshark_2020.USAGE
+                            and info.feature_length == blackshark_2020.REPORT_SIZE), None)
+            if control is None:
+                logger.warning('%s exposes no matching 64-byte feature collection', meta.name)
+                return None
+            channel = FeatureChannel(self.backend, control, wait=blackshark_2020.WAIT_SECONDS)
+            return BlackShark2020Device(meta, channel, self.persistence)
         if meta.pid in blackshark.PRODUCT_IDS:
             return self._build_blackshark(meta, infos)
         if meta.pid in blackshark_v2pro.PRODUCT_IDS:

@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from openrazer_win.core.barracuda import BarracudaDevice  # noqa: E402
 from openrazer_win.core.blackshark import BlackSharkDevice  # noqa: E402
+from openrazer_win.core.blackshark_2020 import BlackShark2020Device  # noqa: E402
 from openrazer_win.core.blackshark_v3x import BlackSharkV3XDevice  # noqa: E402
 from openrazer_win.core.device import RazerDevice  # noqa: E402
 from openrazer_win.core.kraken import KrakenDevice  # noqa: E402
@@ -32,7 +33,7 @@ from openrazer_win.core.transport import (  # noqa: E402
 )
 from openrazer_win.devices import get_database, get_recipes  # noqa: E402
 from openrazer_win.hid.fake import FakeHidBackend, FakeRazerDevice  # noqa: E402
-from openrazer_win.protocol import barracuda, blackshark, blackshark_v3x  # noqa: E402
+from openrazer_win.protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x  # noqa: E402
 
 GREEN = (0, 255, 0)
 BLUE = (0, 0, 255)
@@ -75,6 +76,12 @@ def build_device(meta, persistence, recipes) -> Optional[RazerDevice]:
                               kraken_info=fake.kraken_info)
         return KrakenDevice(meta, transport, persistence, recipes)
 
+    if meta.pid == blackshark_2020.PID_WIRELESS:
+        fake = FakeRazerDevice(meta.pid, meta.name, headset=True)
+        backend.add(fake)
+        return BlackShark2020Device(
+            meta, FeatureChannel(backend, fake.headset_info, wait=0), persistence)
+
     if meta.pid in blackshark.PRODUCT_IDS:
         # Its own reports, and nothing to light.
         fake = FakeRazerDevice(meta.pid, meta.name, headset=True)
@@ -109,7 +116,7 @@ def checks_for(device: RazerDevice) -> list:
     checks = [('serial', lambda: device.serial)]
     # Krakens report firmware over input reports the port does not read, and
     # nobody knows how to ask a Barracuda X for its own.
-    if caps.get('readback', True) and caps.get('protocol') != 'barracuda':
+    if caps.get('readback', True) and caps.get('protocol') not in ('barracuda', 'blackshark-2020'):
         checks.append(('firmware', lambda: device.firmware_version))
     for zone, zone_caps in caps['zones'].items():
         for effect in zone_caps['effects']:

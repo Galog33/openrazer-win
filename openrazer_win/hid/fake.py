@@ -12,7 +12,7 @@ import itertools
 import queue
 from typing import Optional
 
-from ..protocol import barracuda, blackshark, blackshark_v3x
+from ..protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x
 from ..protocol.report import REPORT_SIZE, RazerReport, Status, calculate_crc
 from .base import HidDeviceInfo, HidError
 
@@ -100,6 +100,45 @@ class FakeHeadset:
             payload = bytes((byte - 5) & 0xFF for byte in payload)
         self.registers[command] = payload
         return blackshark.Status.OK, b'\x00'
+
+
+class FakeBlackShark2020:
+    def __init__(self):
+        # The default status mirrors the actual captured headset reply.
+        self.reply = bytes.fromhex('ff 0f 05 fe 12 04 1f 08 05 03 05 01 0e 78 32 33').ljust(64, b'\x00')
+        self.requested = False
+        self.replies = []
+        self.idle_enabled = True
+        self.idle_seconds = 900
+        self.ignore_idle_writes = 0
+        self._idle_reply = None
+
+    def set_feature(self, data: bytes) -> None:
+        if data == blackshark_2020.battery_request():
+            self._idle_reply = None
+        elif data == blackshark_2020.idle_request():
+            body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
+            self._idle_reply = (bytes.fromhex('ff 0c 05 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+        elif (len(data) == 64 and data.startswith(bytes.fromhex('ff 0a 00 ff 04 12 f1 05 41'))
+              and data[9] in (0, 1) and not any(data[12:])):
+            seconds = int.from_bytes(data[10:12], 'little')
+            if seconds not in blackshark_2020.IDLE_CHOICES[1:]:
+                raise HidError('unexpected BlackShark 2020 sleep timer')
+            body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
+            self._idle_reply = (bytes.fromhex('ff 01 00 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+            if self.ignore_idle_writes:
+                self.ignore_idle_writes -= 1
+            else:
+                self.idle_enabled = bool(data[9])
+                self.idle_seconds = seconds
+        else:
+            raise HidError('unexpected BlackShark 2020 feature report')
+        self.requested = True
+
+    def get_feature(self, length: int, report_id: int) -> bytes:
+        if not self.requested or length != 64 or report_id != 0xff:
+            raise HidError('unexpected BlackShark 2020 read')
+        return self.replies.pop(0) if self.replies else self._idle_reply or self.reply
 
 
 class FakeHeadsetV3X:
@@ -732,14 +771,15 @@ class FakeRazerDevice:
         v3x = product_id in blackshark_v3x.PRODUCT_IDS
         tunnel = product_id in barracuda.PRODUCT_IDS
         v2pro = product_id == 0x0555
+        v2pro2020 = product_id == blackshark_2020.PID_WIRELESS
         self.headset_info = HidDeviceInfo(
             path=self.info.path + '&headset',
             vendor_id=vendor_id,
             product_id=product_id,
             interface=0 if v3x else blackshark.INTERFACE,
-            usage_page=0xFF82 if v3x else 0xFF00 if (tunnel or v2pro) else blackshark.USAGE_PAGE,
+            usage_page=0xFF82 if v3x else 0xFF00 if (tunnel or v2pro or v2pro2020) else blackshark.USAGE_PAGE,
             usage=0x0001,
-            feature_length=blackshark_v3x.REPORT_SIZE if v3x else 0,
+            feature_length=64 if (v3x or v2pro2020) else 0,
             input_length=blackshark.REPORT_SIZE,
             output_length=blackshark.REPORT_SIZE,
             product=name,
@@ -761,6 +801,8 @@ class FakeRazerDevice:
                                           product_id in blackshark_v3x.WIRED_PRODUCT_IDS)
         elif headset and tunnel:
             self.headset = FakeBarracuda(self.input_reports.put)
+        elif headset and v2pro2020:
+            self.headset = FakeBlackShark2020()
         elif headset and v2pro:
             self.headset = FakeBlackSharkV2Pro()
         elif headset:

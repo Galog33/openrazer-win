@@ -10,7 +10,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/openrazer-win)](https://pypi.org/project/openrazer-win/)
-[![Devices: 295](https://img.shields.io/badge/devices-295-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
+[![Devices: 296](https://img.shields.io/badge/devices-296-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
 
 [文档](https://ar4ikov.github.io/openrazer-win/) ·
 [支持的设备](https://ar4ikov.github.io/openrazer-win/#devices) ·
@@ -31,7 +31,7 @@
 D-Bus 被替换为回环 JSON-RPC 后台服务，**每一处设备特殊行为都直接从上游 C 源码转译而来**——
 因此 OpenRazer 已知的全部 282 个 USB 设备在这里的表现与 Linux 上一致，
 此外还有仍在上游拉取请求审查中的 Pro Type Ultra 和 Basilisk V4 Pro、
-上游完全无法触及的一款蓝牙耳机，以及 BlackShark V2 HyperSpeed、BlackShark V2 Pro（2023）、
+上游完全无法触及的一款蓝牙耳机，以及 BlackShark V2 HyperSpeed、BlackShark V2 Pro（2020 和 2023）、
 BlackShark V3 X HyperSpeed 和 Barracuda X。
 
 <p align="center"><img src="docs/images/studio-lighting.png" alt="OpenRazer Studio：一把 BlackWidow 键盘，依据它自己的产品照片绘制，按图层逐键点亮" width="860"></p>
@@ -452,13 +452,13 @@ Windows 把每个接口暴露为独立的 HID 集合，因此移植版会打开�
 | 耳机（Kraken 协议） | 8 |
 | 耳机（Bluetooth LE） | 1 |
 | 耳机（BlackShark V2 HyperSpeed） | 2 |
-| 耳机（BlackShark V2 Pro，2023） | 1 |
+| 耳机（BlackShark V2 Pro，2020/2023） | 2 |
 | 耳机（BlackShark V3 X HyperSpeed） | 4 |
 | 耳机（Barracuda X） | 1 |
 | 鼠标垫 | 8 |
 | 键区 | 7 |
 | eGPU 外接显卡坞 | 2 |
-| **总计** | **295** |
+| **总计** | **296** |
 
 **DeathAdder 3.5G** 及其 Black 版本需要先安装驱动程序：它们通过 Windows 自带驱动不会发送的 USB
 请求接收设置。`openrazer-win driver install`（或 Studio 主页上的“安装驱动程序”）会在 UAC 确认后为它们
@@ -557,6 +557,10 @@ Windows 主题色，另一只用静态颜色或其他灯效。在 Studio 中选�
 而且 Windows 不会为未配对的 LE 连接创建设备节点。由于一次扫描
 要几秒钟，无线电扫描的频率远低于 USB 总线，
 错过的广播也不会被当作设备拔出。
+
+### BlackShark V2 Pro (2020)
+
+BlackShark V2 Pro (2020)，接收器 `1532:0528`：支持电量、充电状态及休眠定时器（关闭、15、30、45 或 60 分钟）。充电时无法可靠显示百分比。此协议暂不支持音频设置。
 
 ### BlackShark V2 HyperSpeed
 

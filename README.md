@@ -10,7 +10,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/openrazer-win)](https://pypi.org/project/openrazer-win/)
-[![Devices: 295](https://img.shields.io/badge/devices-295-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
+[![Devices: 296](https://img.shields.io/badge/devices-296-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
 
 [Documentation](https://ar4ikov.github.io/openrazer-win/) ·
 [Supported devices](https://ar4ikov.github.io/openrazer-win/#devices) ·
@@ -32,7 +32,7 @@ D-Bus is replaced by a loopback JSON-RPC daemon, and **every device quirk is tra
 the upstream C sources** — so all 282 USB devices OpenRazer knows about behave the same way here as they
 do on Linux, plus the Pro Type Ultra and the Basilisk V4 Pro from upstream pull requests still in
 review, a Bluetooth headset upstream cannot reach at all, the BlackShark V2 HyperSpeed, the BlackShark
-V2 Pro (2023), the BlackShark V3 X HyperSpeed and the Barracuda X.
+V2 Pro (2020 and 2023), the BlackShark V3 X HyperSpeed and the Barracuda X.
 
 <p align="center"><img src="docs/images/studio-lighting.png" alt="OpenRazer Studio: a BlackWidow keyboard drawn from its own product photo, lit key by key in layers" width="860"></p>
 
@@ -497,13 +497,13 @@ to have a backlight it does not have.
 | Headsets (Kraken protocol) | 8 |
 | Headsets (Bluetooth LE) | 1 |
 | Headsets (BlackShark V2 HyperSpeed) | 2 |
-| Headsets (BlackShark V2 Pro, 2023) | 1 |
+| Headsets (BlackShark V2 Pro, 2020/2023) | 2 |
 | Headsets (BlackShark V3 X HyperSpeed) | 4 |
 | Headsets (Barracuda X) | 1 |
 | Mousepads | 8 |
 | Keypads | 7 |
 | eGPU enclosures | 2 |
-| **Total** | **295** |
+| **Total** | **296** |
 
 The **DeathAdder 3.5G** and its Black edition need a driver first. They take their settings
 through a USB request that Windows' own driver will not send, so `openrazer-win driver install`
@@ -604,6 +604,10 @@ not use its classic Bluetooth address on the LE side (this one advertises one by
 and Windows creates no device node for an unpaired LE connection. Because a sweep takes a few
 seconds, the radio is swept far less often than the USB bus, and a missed advertisement is not
 treated as an unplugged device.
+
+### BlackShark V2 Pro (2020)
+
+The BlackShark V2 Pro (2020), receiver `1532:0528`, reports battery percentage and charging status and supports a sleep timer (Off, 15, 30, 45 or 60 minutes). Its percentage is unavailable while charging. Audio settings are not implemented for this protocol.
 
 ### BlackShark V2 HyperSpeed
 
