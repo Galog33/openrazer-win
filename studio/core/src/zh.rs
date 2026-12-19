@@ -51,7 +51,6 @@ pub const ZH: &[(&str, &str)] = &[
     ("Stop playback", "停止播放"),
     ("Play recording", "播放录音"),
     ("Enhancements", "音频增强"),
-    ("Adjust each audio effect separately, then apply it.", "分别调整各项音效，然后应用。"),
     ("Bass boost", "低音增强"),
     ("Adds depth to low frequencies, with automatic headroom.", "增强低频深度并自动保留余量。"),
     ("Voice clarity", "人声清晰度"),

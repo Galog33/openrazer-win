@@ -26,6 +26,10 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Foreground-application playback EQ overrides independent of full audio profiles. The saved curve is restored on leaving the app, lease expiry, shutdown or receiver setup; custom rules capture applied bands.
 
+### Changed
+
+- Remove repeated instructions from the Playback and Microphone columns on the Enhancements tab.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

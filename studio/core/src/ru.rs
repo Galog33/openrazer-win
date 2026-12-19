@@ -51,7 +51,6 @@ pub const RU: &[(&str, &str)] = &[
     ("Stop playback", "Остановить воспроизведение"),
     ("Play recording", "Воспроизвести запись"),
     ("Enhancements", "Улучшения"),
-    ("Adjust each audio effect separately, then apply it.", "Настройте каждый звуковой эффект отдельно и примените его."),
     ("Bass boost", "Усиление басов"),
     ("Adds depth to low frequencies, with automatic headroom.", "Усиливает низкие частоты с автоматическим запасом громкости."),
     ("Voice clarity", "Чёткость речи"),

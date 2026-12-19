@@ -77,9 +77,7 @@ pub fn enhancements_page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap
     }
     super::device::tab_columns(ui, true, 0.5, |ui, column| {
         let (direction, title) = if column == 0 { ("playback", t("Playback")) } else { ("microphone", t("Microphone")) };
-        widgets::group(ui, title, |g| {
-            g.intro(t("Adjust each audio effect separately, then apply it."));
-        });
+        widgets::caption(ui, title);
         for name in names(&caps["audio"]["host_enhancements"][direction]) {
             enhancement(app, ui, device, &audio["host_equalizer"][direction], direction, &name);
         }
