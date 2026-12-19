@@ -586,10 +586,13 @@ class DaemonService:
 
     def rpc_unsupported(self) -> list:
         """Razer hardware attached but not served.  A row with ``reason: 'windows'``
-        is a known device Windows gives no way to set up; the rest are unknown."""
+        is a known device Windows gives no way to set up; ``receiver`` identifies
+        a charging interface that needs its wireless receiver."""
         rows = [{'pid': pid, 'product': name} for pid, name in self.manager.unsupported]
         rows.extend({'pid': pid, 'product': name, 'reason': 'windows'}
                     for pid, name in getattr(self.manager, 'unreachable', ()))
+        rows.extend({'pid': pid, 'product': name, 'reason': 'receiver'}
+                    for pid, name in getattr(self.manager, 'receiver_required', ()))
         return rows
 
     def rpc_rescan(self) -> list:

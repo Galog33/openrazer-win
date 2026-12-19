@@ -13,13 +13,13 @@ from ..client import DaemonUnavailable, DeviceManager
 from ..client.rpc import RpcClient, is_daemon_running
 from ..core.device import DeviceError
 from ..core.transport import (
-    is_barracuda_interface, is_blackshark_interface, is_blackshark_v3x_interface,
+    is_barracuda_interface, is_blackshark_2020_interface, is_blackshark_interface, is_blackshark_v3x_interface,
 )
 from ..daemon.protocol import METHOD_NOT_FOUND, RpcError, endpoint_path
 from ..devices.database import get_database
 from ..devices.recipes import NotSupported
 from ..hid.base import HidError
-from ..protocol import barracuda, blackshark_v3x
+from ..protocol import barracuda, blackshark_2020, blackshark_v3x
 
 COLOURS = {
     'red': (255, 0, 0), 'green': (0, 255, 0), 'blue': (0, 0, 255),
@@ -1512,6 +1512,10 @@ def cmd_doctor(args) -> int:
         print('  none -- is the device plugged in?')
 
     def reachable(info) -> bool:
+        if info.product_id == blackshark_2020.PID_WIRELESS:
+            return is_blackshark_2020_interface(info)
+        if info.product_id == blackshark_2020.PID_CHARGING_CABLE:
+            return False
         if info.product_id in blackshark_v3x.PRODUCT_IDS:
             # Two of its collections take 64-byte reports; one has the feature report.
             return is_blackshark_v3x_interface(info)
@@ -1525,7 +1529,10 @@ def cmd_doctor(args) -> int:
         control = ' <- control interface' if reachable(info) else ''
         known = database.get(info.vendor_id, info.product_id)
         print('  {0}{1}'.format(info.describe(), control))
-        print('      {0}'.format(known.name if known else 'NOT IN DATABASE'))
+        if info.product_id == blackshark_2020.PID_CHARGING_CABLE:
+            print('      BlackShark V2 Pro (2020) charging interface; use the 2.4 GHz receiver for settings.')
+        else:
+            print('      {0}'.format(known.name if known else 'NOT IN DATABASE'))
     for pid in sorted({info.product_id for info in collections} & set(WINDOWS_UNREACHABLE)):
         known = database.get(VENDOR_ID, pid)
         print('\n{0} {1}, so Windows\' own driver cannot set it up. '
@@ -1533,7 +1540,8 @@ def cmd_doctor(args) -> int:
               'driver, which can; `openrazer-win driver` shows whether it is on.'.format(
                   known.name if known else '1532:{0:04x}'.format(pid), WINDOWS_UNREACHABLE[pid]))
 
-    others = [info for info in collections if info.product_id not in WINDOWS_UNREACHABLE]
+    others = [info for info in collections if info.product_id not in WINDOWS_UNREACHABLE
+              and info.product_id != blackshark_2020.PID_CHARGING_CABLE]
     if others and not any(reachable(info) for info in others):
         print('\nNo collection exposes the 90-byte feature report.')
         print('Razer Synapse may be holding the device -- close it and retry.')
@@ -1632,6 +1640,8 @@ def _report_devices_beyond_hid(collections, database) -> None:
             entry['name']))
         if entry['transport'].startswith('Bluetooth'):
             _report_bluetooth_device(known)
+        elif product_id == blackshark_2020.PID_CHARGING_CABLE:
+            print('      BlackShark V2 Pro (2020) charging interface; use the 2.4 GHz receiver for settings.')
         elif known is not None:
             print('      Attached, but exposing no lighting control interface.')
         elif NON_LIGHTING_CLASSES.intersection(entry['classes']):

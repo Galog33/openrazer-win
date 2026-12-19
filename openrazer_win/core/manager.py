@@ -23,7 +23,7 @@ from .device import RazerDevice
 from .kraken import KrakenDevice
 from .persistence import Persistence
 from .transport import (
-    FeatureChannel, ReportChannel, Transport, TunnelChannel, select_barracuda_interface,
+    FeatureChannel, ReportChannel, Transport, TunnelChannel, is_blackshark_2020_interface, select_barracuda_interface,
     select_blackshark_interface, select_blackshark_v3x_interface, select_control_interface,
     select_kraken_interface,
 )
@@ -93,6 +93,7 @@ class DeviceManager:
         self._lock = threading.RLock()
         self._devices: dict = {}
         self._unsupported: list = []
+        self._receiver_required: list = []
         #: ``(product_id, name)`` of attached devices in `WINDOWS_UNREACHABLE`.
         self._unreachable: list = []
         #: Product ids already explained in the log, so a rescan says it once.
@@ -120,10 +121,16 @@ class DeviceManager:
 
             seen = set()
             unsupported = []
+            receiver_required = []
             unreachable = []
             for pid, infos in sorted(by_pid.items()):
                 meta = self.database.get(VENDOR_ID, pid)
                 if meta is None:
+                    if pid == blackshark_2020.PID_CHARGING_CABLE:
+                        if not any(is_blackshark_2020_interface(info)
+                                   for info in by_pid.get(blackshark_2020.PID_WIRELESS, [])):
+                            receiver_required.append((pid, 'Razer BlackShark V2 Pro (2020)'))
+                        continue
                     unsupported.append((pid, infos[0].product))
                     continue
                 if meta.is_bluetooth:
@@ -176,6 +183,7 @@ class DeviceManager:
                 self._devices.pop(key).close()
 
             self._unsupported = unsupported
+            self._receiver_required = receiver_required
             self._unreachable = unreachable
             return self.devices
 
@@ -345,11 +353,7 @@ class DeviceManager:
         if meta.pid in self.recipes.kraken_pids:
             return self._build_kraken(meta, infos)
         if meta.pid == blackshark_2020.PID_WIRELESS:
-            control = next((info for info in infos
-                            if info.interface == blackshark_2020.INTERFACE
-                            and info.usage_page == blackshark_2020.USAGE_PAGE
-                            and info.usage == blackshark_2020.USAGE
-                            and info.feature_length == blackshark_2020.REPORT_SIZE), None)
+            control = next((info for info in infos if is_blackshark_2020_interface(info)), None)
             if control is None:
                 logger.warning('%s exposes no matching 64-byte feature collection', meta.name)
                 return None
@@ -451,6 +455,12 @@ class DeviceManager:
         """``(product_id, name)`` for known devices Windows gives no way to set up."""
         with self._lock:
             return list(self._unreachable)
+
+    @property
+    def receiver_required(self) -> list:
+        """Known charging USB interfaces whose wireless receiver is missing."""
+        with self._lock:
+            return list(self._receiver_required)
 
     def by_serial(self, serial: str) -> Optional[RazerDevice]:
         for device in self.devices:

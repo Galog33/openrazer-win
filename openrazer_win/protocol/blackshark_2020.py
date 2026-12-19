@@ -16,6 +16,10 @@ from dataclasses import dataclass
 from typing import Optional
 
 PID_WIRELESS = 0x0528
+# The charging cable enumerates as a different HID device. HaloBattery's
+# Blackshark2020Protocol and Battery Hub issue #320 identify it separately;
+# headset control and battery queries use the wireless receiver.
+PID_CHARGING_CABLE = 0x052E
 REPORT_ID = 0xFF
 REPORT_SIZE = 64
 INTERFACE = 3

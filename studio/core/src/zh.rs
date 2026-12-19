@@ -223,6 +223,8 @@ pub const ZH: &[(&str, &str)] = &[
     ("Close Synapse", "关闭 Synapse"),
     ("Its Windows services can only be stopped by an administrator, in Services.", "其 Windows 服务只能由管理员在服务中停止。"),
     ("Some Razer devices are not supported yet", "部分 Razer 设备尚不支持"),
+    ("Wireless receiver required", "需要无线接收器"),
+    ("Connect the headset's wireless receiver to adjust its settings while charging.", "请连接耳机的无线接收器，以便在充电时调整设置。"),
     ("Some Razer devices need a driver to be set up", "部分 Razer 设备需要驱动程序才能设置"),
     ("Windows' own driver cannot send the request these mice take their settings by. libusb-win32's filter driver can: it sits on top of the mouse's driver, so the mouse keeps working as a mouse. Installing it downloads libusb-win32 from GitHub and asks for administrator rights.", "Windows 自带的驱动无法发送这些鼠标接收设置所用的请求。libusb-win32 的过滤驱动可以：它位于鼠标驱动之上，鼠标仍可正常使用。安装时会从 GitHub 下载 libusb-win32，并请求管理员权限。"),
     ("Install the driver", "安装驱动程序"),

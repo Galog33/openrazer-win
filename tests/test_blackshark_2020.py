@@ -41,6 +41,30 @@ def test_protocol_and_device_detection(rig):
     assert fake.feature_reports[0][0] == fake.headset_info
 
 
+def test_charging_interface_requires_receiver_without_a_duplicate_device(tmp_path):
+    from openrazer_win.daemon.server import DaemonService
+    cable = FakeRazerDevice(protocol.PID_CHARGING_CABLE, "Razer BlackShark V2 Pro")
+    receiver = FakeRazerDevice(protocol.PID_WIRELESS, "Razer BlackShark V2 Pro", headset=True)
+    backend = FakeHidBackend([cable])
+    manager = DeviceManager(backend=backend, persistence=Persistence(str(tmp_path / "p.json")), bluetooth=False)
+    service = DaemonService.__new__(DaemonService)
+    service.manager = manager
+    try:
+        assert manager.scan() == []
+        assert manager.unsupported == []
+        assert service.rpc_unsupported() == [{"pid": 0x052E, "product": "Razer BlackShark V2 Pro (2020)", "reason": "receiver"}]
+        backend.add(receiver)
+        device, = manager.scan()
+        assert device.pid == protocol.PID_WIRELESS
+        assert service.rpc_unsupported() == []
+        backend.remove(receiver)
+        assert manager.scan() == []
+        assert service.rpc_unsupported()[0]["reason"] == "receiver"
+        assert not cable.feature_reports
+    finally:
+        manager.close()
+
+
 def test_captured_reply_and_invalid_values():
     status = protocol.battery_reply(CAPTURED)
     assert status.millivolts == 3704 and status.level == 50 and status.charging is False

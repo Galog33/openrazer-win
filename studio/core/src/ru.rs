@@ -231,6 +231,8 @@ pub const RU: &[(&str, &str)] = &[
     ("Close Synapse", "Закрыть Synapse"),
     ("Its Windows services can only be stopped by an administrator, in Services.", "Его службы Windows может остановить только администратор — в «Службах»."),
     ("Some Razer devices are not supported yet", "Некоторые устройства Razer пока не поддерживаются"),
+    ("Wireless receiver required", "Требуется беспроводной приёмник"),
+    ("Connect the headset's wireless receiver to adjust its settings while charging.", "Подключите беспроводной приёмник гарнитуры, чтобы менять её настройки во время зарядки."),
     ("Some Razer devices need a driver to be set up", "Некоторым устройствам Razer для настройки нужен драйвер"),
     ("Windows' own driver cannot send the request these mice take their settings by. libusb-win32's filter driver can: it sits on top of the mouse's driver, so the mouse keeps working as a mouse. Installing it downloads libusb-win32 from GitHub and asks for administrator rights.", "Стандартный драйвер Windows не умеет отправлять запрос, которым эти мыши получают настройки. Фильтр-драйвер libusb-win32 умеет: он встаёт поверх драйвера мыши, и мышь продолжает работать как мышь. Установка скачает libusb-win32 с GitHub и попросит права администратора."),
     ("Install the driver", "Установить драйвер"),

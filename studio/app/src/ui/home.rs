@@ -33,6 +33,10 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     });
     scroll(ui, "home", |ui| {
         notices(app, ui, snap);
+        if snap.devices.is_empty() && !snap.receiver_required.is_empty() {
+            // The charging-interface notice already tells the user what to connect.
+            return;
+        }
         if snap.devices.is_empty() && still_starting(snap) {
             // The daemon answers before it has looked: "none found, close
             // Synapse" would be an accusation made before the search began.
@@ -107,6 +111,11 @@ fn notices(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         widgets::banner(ui, theme::INFO, icon::INFO, t("Some Razer devices are not supported yet"), &names.join(", "), |ui| {
             widgets::link_button(ui, t("Ask for one to be added"), &format!("{}/issues/new?template=device-not-detected.md", openrazer_studio_core::install::REPOSITORY));
         });
+    }
+    if !snap.receiver_required.is_empty() {
+        let names: Vec<String> = snap.receiver_required.iter().map(|(pid, name)| format!("{name} (1532:{pid:04X})")).collect();
+        let body = format!("{}\n{}", names.join(", "), t("Connect the headset's wireless receiver to adjust its settings while charging."));
+        widgets::banner(ui, theme::INFO, icon::INFO, t("Wireless receiver required"), &body, |_| {});
     }
     if !snap.unreachable.is_empty() {
         let names: Vec<String> = snap.unreachable.iter().map(|(pid, name)| format!("{name} (1532:{pid:04X})")).collect();

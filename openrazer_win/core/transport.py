@@ -15,7 +15,7 @@ import time
 from typing import Optional
 
 from ..hid.base import HidDeviceInfo, HidError
-from ..protocol import barracuda, blackshark, blackshark_v3x
+from ..protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x
 from ..protocol.report import REPORT_SIZE, RazerReport, RazerReportError, Status
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,15 @@ def is_blackshark_interface(info: HidDeviceInfo) -> bool:
     return (info.usage_page >= 0xFF00
             and info.output_length >= blackshark.REPORT_SIZE
             and info.input_length >= blackshark.REPORT_SIZE)
+
+
+def is_blackshark_2020_interface(info: HidDeviceInfo) -> bool:
+    """The original BlackShark receiver's specific feature collection."""
+    return (info.product_id == blackshark_2020.PID_WIRELESS
+            and info.interface == blackshark_2020.INTERFACE
+            and info.usage_page == blackshark_2020.USAGE_PAGE
+            and info.usage == blackshark_2020.USAGE
+            and info.feature_length == blackshark_2020.REPORT_SIZE)
 
 
 def select_blackshark_interface(candidates: list):

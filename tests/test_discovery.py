@@ -91,6 +91,19 @@ def test_summarise_handles_nothing_attached():
 
 # -- doctor's report --------------------------------------------------------
 
+def test_doctor_explains_blackshark_usb_charging_without_a_hid_collection(capsys, monkeypatch):
+    from openrazer_win import cli
+    from openrazer_win.devices import get_database
+
+    monkeypatch.setattr('openrazer_win.hid.devices.list_attached', lambda vendor_id=None: [
+        node(r'USB\VID_1532&PID_052E\charging', 'Razer BlackShark V2 Pro', 'USB', product=0x052E),
+    ])
+    cli._report_devices_beyond_hid([], get_database())
+    output = capsys.readouterr().out
+    assert 'charging interface; use the 2.4 GHz receiver for settings.' in output
+    assert 'Worth reporting this product id' not in output
+
+
 def test_doctor_explains_a_bluetooth_only_headset(capsys, monkeypatch):
     from openrazer_win import cli
     from openrazer_win.devices import get_database

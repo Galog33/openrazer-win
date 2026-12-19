@@ -134,6 +134,8 @@ pub struct Snapshot {
     /// Razer devices plugged in that the port knows, but Windows gives no
     /// way to set up (issue #29).
     pub unreachable: Vec<(u16, String)>,
+    /// Charging connections that need their wireless receiver to be controlled.
+    pub receiver_required: Vec<(u16, String)>,
     /// The daemon's integrations: the accent colour, Chroma games.
     pub integrations: Value,
     /// Every battery's last reading and last charge, connected or not.
@@ -340,11 +342,11 @@ impl Worker {
             .collect();
         let rows = self.with(|c| c.call("devices.unsupported", json!({}))).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let row = |r: &Value| (r["pid"].as_u64().unwrap_or(0) as u16, r["product"].as_str().unwrap_or("").to_string());
-        let (unreachable, unsupported): (Vec<&Value>, Vec<&Value>) = rows.iter().partition(|r| r["reason"] == "windows");
         let mut shared = self.shared.lock().unwrap();
         shared.synapse = synapse;
-        shared.unsupported = unsupported.into_iter().map(row).collect();
-        shared.unreachable = unreachable.into_iter().map(row).collect();
+        shared.unsupported = rows.iter().filter(|r| r["reason"] != "windows" && r["reason"] != "receiver").map(row).collect();
+        shared.unreachable = rows.iter().filter(|r| r["reason"] == "windows").map(row).collect();
+        shared.receiver_required = rows.iter().filter(|r| r["reason"] == "receiver").map(row).collect();
     }
 
     fn poll_batteries(&mut self) {
