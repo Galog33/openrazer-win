@@ -56,10 +56,18 @@ impl Tab {
     }
 }
 
+struct RenameDraft {
+    serial: String,
+    original: String,
+    name: String,
+    pending: bool,
+}
+
 #[derive(Default)]
 pub struct DeviceUi {
     pub tab: Tab,
     pub profile_name: String,
+    renaming: Option<RenameDraft>,
     /// The profile being copied, as (serial, profile), and the name the copy
     /// is to have.
     pub duplicating: Option<(String, String)>,
@@ -81,6 +89,18 @@ pub struct DeviceUi {
     pub onboard_edit: Option<super::onboard::ButtonEdit>,
     /// The Buttons tab shows the Hypershift layer rather than the normal one.
     pub onboard_hypershift: bool,
+}
+
+impl DeviceUi {
+    pub fn profile_rename_finished(&mut self, result: &crate::worker::ProfileRenameResult) {
+        if let Some(draft) = self.renaming.as_mut().filter(|draft| draft.serial == result.serial && draft.original == result.old_name) {
+            if result.new_name.is_some() {
+                self.renaming = None;
+            } else {
+                draft.pending = false;
+            }
+        }
+    }
 }
 
 /// The labels of the scroll wheel's modes, in the order the device numbers them.
@@ -340,6 +360,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         }
     });
     link_app_dialog(app, ui);
+    rename_profile_dialog(app, ui, snap);
 }
 
 /// The groups of a tab: side by side when `two`, else one column as wide as
@@ -858,6 +879,19 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     }
                 }));
             });
+            if audio_profiles {
+                widgets::group(ui, t("Profile files"), |g| {
+                    g.intro(t("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created."));
+                    g.custom(|ui| {
+                        if ui.add(Button::secondary(t("Import profile")).icon(icon::DOWNLOAD).enabled(profiles.len() < 10)).clicked() {
+                            if let Some(path) = rfd::FileDialog::new().set_title(t("Import profile")).add_filter(t("OpenRazer audio profile"), &["json"]).pick_file() {
+                                app.flush_device(&serial);
+                                app.send(Command::AudioProfileImport { serial: serial.clone(), path });
+                            }
+                        }
+                    });
+                });
+            }
             widgets::group(ui, t("Switching by app"), |g| {
                 let mut auto = app.settings.auto_switch;
                 if g.switch(t("Switch profiles by app"), t("Link a profile to a game or app, and it is applied whenever that app is in front."), &mut auto) {
@@ -880,14 +914,14 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 }
                 // A row each, between the group's hairlines: no box in a box.
                 for profile in &profiles {
-                    g.custom(|ui| profile_row(app, ui, &serial, profile, &profiles));
+                    g.custom(|ui| profile_row(app, ui, &serial, profile, &profiles, audio_profiles));
                 }
             },
         );
     });
 }
 
-fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value]) {
+fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value], audio_profiles: bool) {
     let name = profile["name"].as_str().unwrap_or_default().to_string();
     let saved = profile["saved"].as_str().unwrap_or_default();
     let is_default = app.settings.default_profiles.get(serial) == Some(&name);
@@ -962,6 +996,21 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
                     });
                 });
             }
+            if audio_profiles {
+                if ui.add(Button::ghost(t("Rename")).icon(icon::EDIT).small()).clicked() {
+                    app.device_ui.renaming = Some(RenameDraft { serial: serial.into(), original: name.clone(), name: name.clone(), pending: false });
+                }
+                if ui.add(Button::ghost(t("Export profile")).icon(icon::SAVE).small()).clicked() {
+                    let safe: String = name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' { ch } else { '_' }).collect();
+                    if let Some(path) = rfd::FileDialog::new().set_title(t("Export profile"))
+                        .set_file_name(format!("openrazer-{safe}.json"))
+                        .add_filter(t("OpenRazer audio profile"), &["json"]).save_file()
+                    {
+                        app.flush_device(serial);
+                        app.send(Command::AudioProfileExport { serial: serial.into(), name: name.clone(), path });
+                    }
+                }
+            }
             if ui.add(Button::ghost(t("Link an app")).icon(icon::LINK).small()).clicked() {
                 app.device_ui.linking = Some(name.clone());
                 app.device_ui.apps = openrazer_studio_core::process::windowed_apps();
@@ -991,6 +1040,43 @@ fn duplicate_row(app: &mut App, ui: &mut egui::Ui, serial: &str, source: &str, p
             app.device_ui.copying = false;
         }
     });
+}
+
+/// Show a modal while renaming, so link edits cannot race a pending rename.
+fn rename_profile_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    let Some(draft) = app.device_ui.renaming.as_mut() else { return };
+    let mut request = None;
+    let mut cancel = false;
+    let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
+    let modal = egui::Modal::new(egui::Id::new("rename-audio-profile")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(420.0);
+        ui.spacing_mut().item_spacing.y = 12.0;
+        ui.label(RichText::new(tf("Rename “{}”", &[&draft.original])).font(theme::bold(17.0)).color(TEXT));
+        widgets::help(ui, t("Your audio settings and linked apps stay with the profile."));
+        ui.add_enabled_ui(!draft.pending, |ui| {
+            let field = widgets::text_field(ui, &mut draft.name, t("New profile name"), ui.available_width());
+            let name = draft.name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let taken = snap.details.get(&draft.serial).is_some_and(|detail| {
+                detail.profiles.iter().any(|row| row["name"].as_str().is_some_and(|existing| {
+                    existing.to_lowercase() != draft.original.to_lowercase() && existing.to_lowercase() == name.to_lowercase()
+                }))
+            });
+            let valid = !name.is_empty() && name.chars().count() <= 32 && name != draft.original && !taken;
+            let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if (ui.add(Button::primary(t("Rename")).enabled(valid)).clicked() || enter) && valid {
+                    request = Some((draft.serial.clone(), draft.original.clone(), name));
+                }
+                cancel = ui.add(Button::secondary(t("Cancel"))).clicked();
+            });
+        });
+    });
+    if !draft.pending && (cancel || modal.should_close()) {
+        app.device_ui.renaming = None;
+    } else if let Some((serial, original, name)) = request {
+        draft.pending = true;
+        app.rename_audio_profile(&serial, &original, name);
+    }
 }
 
 /// Choosing the app a profile follows -- one on screen now, a typed name, or

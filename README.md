@@ -619,6 +619,8 @@ The **Sound** tab also provides a user-initiated microphone test. Record for up 
 
 Studio’s Profiles tab saves and switches local audio profiles for the receiver, including Windows output and microphone levels, the last requested sidetone, both equalizers and enhancements. The first profile captures the applied settings; further new profiles keep the levels and start with flat, disabled EQ and effects and sidetone off. Duplicate a profile to retain its settings. Changes applied in Studio update the active profile. Profiles can also be linked to foreground applications. See [audio support and limitations](docs/blackshark-2020-audio.md).
 
+Audio profiles can be renamed while retaining their linked apps and default status. Export and import use a versioned OpenRazer JSON file containing portable headset audio settings. An import adds an inactive profile, with a numbered name if necessary, so existing profiles and playback remain intact.
+
 ### BlackShark V2 HyperSpeed
 
 Windows calls it **Razer BlackShark V2 HS 2.4**: `1532:0565` on its USB receiver, `1532:056E` on its

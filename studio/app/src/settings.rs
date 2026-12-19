@@ -124,9 +124,31 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = openrazer_studio_core::paths::write_atomic(&Self::path(), text.as_bytes());
+        let _ = self.save_checked();
+    }
+
+    pub fn save_checked(&self) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        openrazer_studio_core::paths::write_atomic(&Self::path(), text.as_bytes())
+    }
+
+    /// Keep a renamed profile's links and default on this device only.
+    pub fn rename_profile_links(&mut self, serial: &str, old: &str, new: &str) -> bool {
+        let wanted = old.to_lowercase();
+        let mut changed = false;
+        for rule in &mut self.app_rules {
+            if rule.serial == serial && rule.profile.to_lowercase() == wanted && rule.profile != new {
+                rule.profile = new.to_string();
+                changed = true;
+            }
         }
+        if let Some(default) = self.default_profiles.get_mut(serial) {
+            if default.to_lowercase() == wanted && default.as_str() != new {
+                *default = new.to_string();
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn remember_colour(&mut self, colour: egui::Color32) {
@@ -145,6 +167,26 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_preserves_default_and_app_links_for_the_matching_device() {
+        let mut settings = Settings { app_rules: vec![
+            AppRule { exe: "game.exe".into(), serial: "headset".into(), profile: "Music".into() },
+            AppRule { exe: "player.exe".into(), serial: "headset".into(), profile: "MUSIC".into() },
+            AppRule { exe: "game.exe".into(), serial: "keyboard".into(), profile: "Music".into() },
+            AppRule { exe: "other.exe".into(), serial: "headset".into(), profile: "Other".into() },
+        ], ..Settings::default() };
+        settings.default_profiles.insert("headset".into(), "Music".into());
+        settings.default_profiles.insert("keyboard".into(), "Music".into());
+        assert!(settings.rename_profile_links("headset", "Music", "New name"));
+        assert_eq!(settings.rule_for("game.exe", "headset").unwrap().profile, "New name");
+        assert_eq!(settings.rule_for("player.exe", "headset").unwrap().profile, "New name");
+        assert_eq!(settings.rule_for("game.exe", "keyboard").unwrap().profile, "Music");
+        assert_eq!(settings.rule_for("other.exe", "headset").unwrap().profile, "Other");
+        assert_eq!(settings.default_profiles["headset"], "New name");
+        assert_eq!(settings.default_profiles["keyboard"], "Music");
+        assert!(!settings.rename_profile_links("headset", "Music", "New name"));
+    }
 
     #[test]
     fn an_older_or_partial_file_fills_in_the_rest() {

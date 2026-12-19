@@ -10,7 +10,7 @@ This checklist covers the Sound, Enhancement, Mic and Power tabs of Synapse 4 as
 - [x] Ten-band output equalizer (31, 63, 125, 250 and 500 Hz; 1, 2, 4, 8 and 16 kHz; ±12 dB), with Game, Movie, Music and Custom presets and reset, via Equalizer APO.
 - [x] Link saved audio profiles (including output EQ) to games and programs using the existing foreground application switcher. Real-headset application switching still needs a listening test.
 - [x] Save and select local audio profiles.
-- [ ] Rename profiles and import/export them through Studio (these actions were confirmed in the current Synapse 4 profile menu).
+- [x] Rename profiles and import/export them through Studio (these actions were confirmed in the current Synapse 4 profile menu).
 - [ ] Optional finer-grained per-game output EQ override: Synapse can override just the current playback EQ for a foreground game. Studio currently links a complete audio profile, including microphone settings and enhancements.
 
 ## Enhancement
@@ -89,6 +89,14 @@ The real BlackShark endpoint accepted both 48 kHz mono capture and stereo playba
 The Profiles tab and the header profile picker now support the 2020 receiver. The first profile captures applied settings, and later new profiles start with flat, disabled EQ, effects and sidetone off while keeping current playback and microphone levels. Duplicate retains the selected profile's settings. Profiles are stored per receiver in the existing local `profiles.json` store. Applied changes update the active profile. Windows endpoint volume changes are captured when leaving it. The existing Studio application links can assign a complete audio profile to a foreground executable, with an optional default profile when leaving it.
 
 Each profile holds playback and microphone levels, the last successfully requested sidetone setting, and the available managed playback and microphone EQ and enhancement settings. It contains no endpoint GUIDs, recordings, battery readings or sleep timer. An unavailable APO direction may be omitted when saving; a profile that contains that direction requires the endpoint to be ready and any enabled effect's plugin to be installed before switching. Both directions are validated before hardware changes. Errors during the switch attempt restoration of the previous settings, and an unsuccessful restoration clears the active marker. The selected profile name persists locally; no extra sidetone write is added to device reconnection. These features have been verified with an emulated receiver and isolated APO configuration files. Listening and foreground switching on the actual headset remain to be tested.
+
+### Portable audio profile files
+
+Rename changes the saved profile's name without reapplying audio, losing its active status or changing the saved settings. Studio retains the profile's linked applications and default marker. The foreground watcher refreshes changed links. The profile's old name is available again after renaming.
+
+Export uses the file picker to save a JSON document with `format: "openrazer-audio-profile"`, `version: 1`, the device protocol, profile name and audio settings. Only the saved levels, requested sidetone, independent EQs and enhancements are included. App paths and default/active markers are machine-specific and stay local. An export uses the saved profile values, so Windows levels changed outside Studio are captured in the profile when leaving it. The format is OpenRazer's own, independent of Razer's proprietary format. Imported documents must match the format, version and device protocol. The Studio file reader is bounded to 64 KiB, and the daemon validates every setting, including levels, EQ directions and bands, enhancement names and strengths, and sidetone. Import adds an inactive profile, using a numbered suffix for duplicate names within the 32-character name limit and enforcing the existing ten-profile limit. Applying it remains a separate explicit action, with the same endpoint and plugin preflight checks as an ordinary profile. A legacy profile must first be applied to populate its audio settings before exporting it.
+
+The Studio file picker handles the selected paths locally, and the daemon RPCs carry the settings document only. Export writes a temporary sibling before atomically replacing the selected file. Invalid documents, a full store or failed disk replacement leave the existing profiles intact. The rename and import/export paths are tested with the emulated receiver and isolated files, including actual RPC transport, conflicting names, invalid content, persistence failure and reload. The application-link migration and bounded file reader/writer also have Studio unit tests.
 
 References:
 

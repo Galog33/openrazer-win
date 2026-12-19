@@ -226,6 +226,11 @@ impl App {
         self.updates.set_enabled(self.settings.check_updates);
     }
 
+    pub fn rename_audio_profile(&mut self, serial: &str, name: &str, new_name: String) {
+        self.flush_device(serial);
+        self.send(Command::ProfileRename { serial: serial.into(), name: name.into(), new_name, rules: self.rules.clone() });
+    }
+
     /// Seconds since the window opened, for animations.
     pub fn time(&self) -> f32 {
         self.started.elapsed().as_secs_f32()
@@ -385,6 +390,15 @@ impl eframe::App for App {
 impl App {
     /// Keep the selection pointing at something that exists, and edits current.
     fn sync(&mut self, snap: &Snapshot) {
+        let rename = self.shared.lock().unwrap().profile_rename.take();
+        if let Some(result) = rename {
+            if let Some(new_name) = &result.new_name {
+                // The worker has already persisted the corresponding shared
+                // rules. Update the UI's copy without losing other settings.
+                self.settings.rename_profile_links(&result.serial, &result.old_name, new_name);
+            }
+            self.device_ui.profile_rename_finished(&result);
+        }
         if self.selected.as_ref().is_none_or(|s| !snap.devices.iter().any(|d| &d.serial == s)) {
             self.selected = snap.devices.first().map(|d| d.serial.clone());
         }

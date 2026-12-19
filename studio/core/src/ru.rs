@@ -2,6 +2,22 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Profile files", "Файлы профилей"),
+    ("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created.", "Импортируйте сохранённый аудиопрофиль без его применения. Если имя занято, будет создана копия с номером."),
+    ("Import profile", "Импортировать профиль"),
+    ("OpenRazer audio profile", "Аудиопрофиль OpenRazer"),
+    ("Rename", "Переименовать"),
+    ("Export profile", "Экспортировать профиль"),
+    ("Rename “{}”", "Переименовать «{}»"),
+    ("Your audio settings and linked apps stay with the profile.", "Настройки звука и привязанные программы сохраняются в профиле."),
+    ("New profile name", "Новое название профиля"),
+    ("Could not save profile links: {}", "Не удалось сохранить привязки профиля: {}"),
+    ("Profile renamed, but its links could not be saved: {}", "Профиль переименован, но не удалось сохранить его привязки: {}"),
+    ("Profile renamed to “{}”", "Профиль переименован в «{}»"),
+    ("Profile “{}” imported", "Профиль «{}» импортирован"),
+    ("Profile “{}” exported to {}", "Профиль «{}» экспортирован в {}"),
+    ("Could not export the profile: {}", "Не удалось экспортировать профиль: {}"),
+    ("Audio profile file is too large", "Файл аудиопрофиля слишком большой"),
     ("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.", "Первый профиль сохраняет текущие параметры звука. Новые профили сохраняют уровни входа и выхода, с ровным эквалайзером и выключенными самопрослушиванием и эффектами. Применённые изменения сохраняются в активном профиле. До десяти профилей."),
     ("Microphone test", "Проверка микрофона"),
     ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "Запишите короткий фрагмент и прослушайте его на уменьшенной громкости. Запись хранится в памяти и удаляется через две минуты."),

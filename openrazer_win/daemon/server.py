@@ -17,7 +17,8 @@ from typing import Any, Callable, Optional
 
 from .._version import __version__
 from ..core.device import DeviceError, RazerDevice
-from ..core.blackshark_2020 import AUDIO_PROFILE_WRITES, AudioProfileRollbackError
+from ..core.blackshark_2020 import AUDIO_PROFILE_WRITES, AudioProfileRollbackError, validate_audio_profile
+from ..hid.base import HidError
 from ..core.manager import DeviceManager
 from ..core.persistence import Persistence
 from ..chroma import PORT as CHROMA_PORT
@@ -981,6 +982,55 @@ class DaemonService:
             self._switch(device, entry)
         return {'name': entry['name'], 'saved': entry['saved']}
 
+    def rpc_profile_rename(self, serial: str, name: str, new_name: str) -> dict:
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        with self._lock:
+            try:
+                return self.profiles.rename(device.serial, name, new_name)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+
+    def rpc_profile_export(self, serial: str, name: str) -> dict:
+        """Export only portable audio settings, with no machine-specific data."""
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        with self._lock:
+            try:
+                profile = self.profiles.get(device.serial, name)
+                if profile.get('audio') is None:
+                    raise ProfileError('apply the legacy profile before exporting it')
+                audio = validate_audio_profile(profile['audio'])
+                if 'sidetone' not in audio:
+                    raise ProfileError('apply the legacy profile before exporting it')
+            except (ProfileError, HidError) as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            return {'format': 'openrazer-audio-profile', 'version': 1,
+                    'device': device.capabilities()['protocol'], 'name': profile['name'], 'audio': audio}
+
+    def rpc_profile_import(self, serial: str, document: dict) -> dict:
+        """Validate settings from a local file; importing never applies them."""
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        if (not isinstance(document, dict)
+                or set(document) != {'format', 'version', 'device', 'name', 'audio'}
+                or document['format'] != 'openrazer-audio-profile'
+                or type(document['version']) is not int or document['version'] != 1
+                or document['device'] != device.capabilities()['protocol']
+                or not isinstance(document['name'], str)):
+            raise RpcError(INVALID_PARAMS, 'unsupported or invalid OpenRazer audio profile file')
+        with self._lock:
+            try:
+                audio = validate_audio_profile(document['audio'])
+                if 'sidetone' not in audio:
+                    raise ProfileError('the audio profile is missing its sidetone setting')
+                return self.profiles.import_audio(device.serial, document['name'], audio)
+            except (ProfileError, HidError) as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+
     def rpc_profile_delete(self, serial: str, name: str) -> dict:
         device = self._device(serial)
         with self._lock if _audio_profile_applies(device) else nullcontext():
@@ -1103,6 +1153,9 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'profile.load': service.rpc_profile_load,
             'profile.create': service.rpc_profile_create,
             'profile.delete': service.rpc_profile_delete,
+            'profile.rename': service.rpc_profile_rename,
+            'profile.export': service.rpc_profile_export,
+            'profile.import': service.rpc_profile_import,
             'keys.status': service.rpc_keys_status,
             'keys.presses': service.rpc_keys_presses,
             'osd.events': service.rpc_osd_events,

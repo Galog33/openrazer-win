@@ -2,6 +2,22 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Profile files", "配置文件"),
+    ("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created.", "导入已保存的音频配置文件，暂不应用。如果名称已存在，将创建带编号的副本。"),
+    ("Import profile", "导入配置文件"),
+    ("OpenRazer audio profile", "OpenRazer 音频配置文件"),
+    ("Rename", "重命名"),
+    ("Export profile", "导出配置文件"),
+    ("Rename “{}”", "重命名“{}”"),
+    ("Your audio settings and linked apps stay with the profile.", "音频设置和关联的应用将随配置文件保留。"),
+    ("New profile name", "新配置文件名称"),
+    ("Could not save profile links: {}", "无法保存配置文件关联：{}"),
+    ("Profile renamed, but its links could not be saved: {}", "配置文件已重命名，但无法保存关联：{}"),
+    ("Profile renamed to “{}”", "配置文件已重命名为“{}”"),
+    ("Profile “{}” imported", "已导入配置文件“{}”"),
+    ("Profile “{}” exported to {}", "配置文件“{}”已导出到 {}"),
+    ("Could not export the profile: {}", "无法导出配置文件：{}"),
+    ("Audio profile file is too large", "音频配置文件过大"),
     ("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.", "首个配置文件保存当前音频设置。新配置文件保留当前输入和输出音量，均衡器设为平坦，并关闭侧音和音效。应用的音频更改会保存到当前配置文件。最多十个配置文件。"),
     ("Microphone test", "麦克风测试"),
     ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "录制一段音频并以较低测试音量试听。音频仅保存在内存中，两分钟后自动清除。"),

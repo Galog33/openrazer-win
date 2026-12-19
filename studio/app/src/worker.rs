@@ -9,6 +9,8 @@ use openrazer_studio_core::rpc::{Client, RpcError};
 use openrazer_studio_core::{t, tf};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -108,6 +110,13 @@ pub struct Toast {
     pub at: Instant,
 }
 
+#[derive(Clone, Debug)]
+pub struct ProfileRenameResult {
+    pub serial: String,
+    pub old_name: String,
+    pub new_name: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub daemon: DaemonState,
@@ -121,6 +130,7 @@ pub struct Snapshot {
     /// ... and what each was given.
     pub software_options: HashMap<String, Value>,
     pub toast: Option<Toast>,
+    pub profile_rename: Option<ProfileRenameResult>,
     /// Bumped whenever the saved state changes, so the UI can reload from it.
     pub generation: u64,
     pub busy: bool,
@@ -165,6 +175,9 @@ pub enum Command {
     Profile { action: &'static str, serial: String, name: String, quiet: bool },
     /// A new profile, from the defaults or as a copy of `source`, switched to.
     ProfileCreate { serial: String, name: String, source: Option<String> },
+    ProfileRename { serial: String, name: String, new_name: String, rules: crate::appwatch::Rules },
+    AudioProfileImport { serial: String, path: PathBuf },
+    AudioProfileExport { serial: String, name: String, path: PathBuf },
     MacroSet { serial: String, key: String, action: Value },
     MacroDelete { serial: String, key: String },
     MacroRecordStart { serial: String, key: String },
@@ -700,6 +713,80 @@ impl Worker {
         }
     }
 
+    /// Rename only after the daemon agrees, and move the Studio application
+    /// links on the worker as well, so they are saved even when it is hidden.
+    fn rename_profile(&mut self, serial: &str, name: &str, new_name: &str, rules: crate::appwatch::Rules) -> Option<String> {
+        let result = self.with(|c| c.call("profile.rename", json!({"serial": serial, "name": name, "new_name": new_name})));
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                self.toast(error.to_string(), true);
+                return None;
+            }
+        };
+        let new_name = response["name"].as_str().unwrap_or(new_name).to_string();
+        let old_name = response["old_name"].as_str().unwrap_or(name);
+        let mut saved = rules.lock().unwrap();
+        let mut updated = saved.clone();
+        let mut warning = false;
+        if updated.rename_profile_links(serial, old_name, &new_name) {
+            if let Err(error) = updated.save_checked() {
+                let rollback = self.with(|c| c.call("profile.rename", json!({"serial": serial, "name": new_name, "new_name": old_name})));
+                if rollback.is_ok() {
+                    self.toast(tf("Could not save profile links: {}", &[&error]), true);
+                    return None;
+                }
+                // The profile was already renamed. Keep the matching rules in
+                // memory even if the second RPC or the settings write failed.
+                warning = true;
+                self.toast(tf("Profile renamed, but its links could not be saved: {}", &[&error]), true);
+            }
+            *saved = updated;
+        }
+        drop(saved);
+        // A rename is not an audio switch. Retain the current edit revision
+        // and any unapplied EQ drafts when refreshing the rows.
+        self.update(serial, |d| {
+            for row in &mut d.profiles {
+                if row["name"].as_str() == Some(old_name) {
+                    row["name"] = json!(new_name);
+                }
+            }
+        });
+        if !warning {
+            self.toast(tf("Profile renamed to “{}”", &[&new_name]), false);
+        }
+        Some(new_name)
+    }
+
+    fn import_audio_profile(&mut self, serial: &str, path: &Path) {
+        let document = match read_audio_profile(path) {
+            Ok(document) => document,
+            Err(error) => {
+                self.toast(tf("Could not read {}: {}", &[&path.display(), &error]), true);
+                return;
+            }
+        };
+        let result = self.with(|c| c.call("profile.import", json!({"serial": serial, "document": document})));
+        match result {
+            Ok(entry) => {
+                self.toast(tf("Profile “{}” imported", &[&entry["name"].as_str().unwrap_or_default()]), false);
+                self.read_profiles(serial);
+            }
+            Err(error) => self.toast(error.to_string(), true),
+        }
+    }
+
+    fn export_audio_profile(&mut self, serial: &str, name: &str, path: &Path) {
+        match self.with(|c| c.call("profile.export", json!({"serial": serial, "name": name}))) {
+            Ok(document) => match write_audio_profile(path, &document) {
+                Ok(()) => self.toast(tf("Profile “{}” exported to {}", &[&name, &path.display()]), false),
+                Err(error) => self.toast(tf("Could not export the profile: {}", &[&error]), true),
+            },
+            Err(error) => self.toast(error.to_string(), true),
+        }
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
             Command::Refresh => self.poll(),
@@ -798,6 +885,20 @@ impl Worker {
                 }
             }
             Command::Profile { action, serial, name, quiet } => {
+                if quiet && action == "load" && self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    // A foreground request may have been queued just before its
+                    // profile was renamed. The watcher will see the new link.
+                    let exists = self.shared.lock().unwrap().details.get(&serial)
+                        .is_some_and(|d| d.profiles.iter().any(|row| row["name"].as_str().is_some_and(|p| p.to_lowercase() == name.to_lowercase())));
+                    if !exists {
+                        self.read_profiles(&serial);
+                        let exists = self.shared.lock().unwrap().details.get(&serial)
+                            .is_some_and(|d| d.profiles.iter().any(|row| row["name"].as_str().is_some_and(|p| p.to_lowercase() == name.to_lowercase())));
+                        if !exists {
+                            return;
+                        }
+                    }
+                }
                 let method = format!("profile.{action}");
                 let result = self.with(|c| c.call(&method, json!({ "serial": serial, "name": name })));
                 let text = match action {
@@ -824,6 +925,13 @@ impl Worker {
                 // switched to half way, and the page should show what is there.
                 self.after_switch(&serial);
             }
+            Command::ProfileRename { serial, name, new_name, rules } => {
+                let new_name = self.rename_profile(&serial, &name, &new_name, rules);
+                self.read_profiles(&serial);
+                self.shared.lock().unwrap().profile_rename = Some(ProfileRenameResult { serial, old_name: name, new_name });
+            }
+            Command::AudioProfileImport { serial, path } => self.import_audio_profile(&serial, &path),
+            Command::AudioProfileExport { serial, name, path } => self.export_audio_profile(&serial, &name, &path),
             Command::MacroSet { serial, key, action } => {
                 let result = self.with(|c| c.call("macro.set", json!({ "serial": serial, "key": key, "action": action })));
                 self.report(&result, Some(tf("{} saved", &[&key])));
@@ -1046,6 +1154,35 @@ pub fn args(values: &[i64]) -> Vec<Value> {
     values.iter().map(|v| json!(v)).collect()
 }
 
+/// Portable profile files carry only a small, bounded JSON settings document.
+const MAX_AUDIO_PROFILE_BYTES: u64 = 64 * 1024;
+
+fn read_audio_profile(path: &Path) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(|error| error.to_string())?
+        .take(MAX_AUDIO_PROFILE_BYTES + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_AUDIO_PROFILE_BYTES {
+        return Err(t("Audio profile file is too large").into());
+    }
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).map_err(|error| error.to_string())
+}
+
+/// The selected file is replaced only after its complete new content is on
+/// disk. Use a unique sibling so an unrelated .partial file cannot be lost.
+fn write_audio_profile(path: &Path, document: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(document).map_err(std::io::Error::other)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let temporary = path.with_file_name(format!(".openrazer-profile-{}-{stamp}.partial", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
 /// Whether the mouse is now on another profile than the one the page last read.
 fn profile_switched(onboard: &Value, now: Option<i64>) -> bool {
     now.is_some() && onboard["profiles"]["active"].as_i64() != now
@@ -1075,5 +1212,37 @@ mod onboard_tests {
         assert!(detail.power_available());
         detail.battery = None;
         assert!(!detail.power_available());
+    }
+}
+
+#[cfg(test)]
+mod audio_profile_file_tests {
+    use super::*;
+
+    #[test]
+    fn audio_profile_json_files_round_trip_and_reject_large_or_broken_input() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("openrazer-profile-test-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("test.json");
+        let other = folder.join("test.partial");
+        std::fs::write(&other, "unrelated file").unwrap();
+        let doc = json!({"format": "openrazer-audio-profile", "version": 1, "name": "Música", "audio": {"playback_volume": 42}});
+        write_audio_profile(&path, &doc).unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), doc);
+        let updated = json!({"name": "Updated"});
+        write_audio_profile(&path, &updated).unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), updated);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "unrelated file");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::write(&path, b"\xef\xbb\xbf{\"name\":\"BOM\"}").unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), json!({"name": "BOM"}));
+        std::fs::write(&path, b"{").unwrap();
+        assert!(read_audio_profile(&path).is_err());
+        std::fs::write(&path, vec![b' '; MAX_AUDIO_PROFILE_BYTES as usize + 1]).unwrap();
+        assert!(read_audio_profile(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&other).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
     }
 }

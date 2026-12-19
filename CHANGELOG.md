@@ -20,6 +20,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **BlackShark V2 Pro (2020)**: Local audio profiles for output/microphone levels, sidetone, both EQs and all enhancements. Studio supports saving, duplicating, switching, automatic active-profile updates and existing foreground application links. Profile switching validates the required audio components and restores the previous settings if a write fails.
 
+- **BlackShark V2 Pro (2020)**: Rename audio profiles with their application links and default status preserved. Import and export a validated, versioned local JSON file containing only portable audio settings, with safe name collision handling and explicit Apply after import.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

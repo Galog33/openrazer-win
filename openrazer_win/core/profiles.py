@@ -63,6 +63,10 @@ def clean_name(name: str) -> str:
     cleaned = ' '.join(str(name or '').split())
     if not cleaned:
         raise ProfileError('a profile needs a name')
+    try:
+        cleaned.encode('utf-8')
+    except UnicodeError as error:
+        raise ProfileError('profile name is not valid Unicode') from error
     if len(cleaned) > MAX_NAME_LENGTH:
         raise ProfileError('profile names are limited to {0} characters'.format(
             MAX_NAME_LENGTH))
@@ -93,7 +97,7 @@ class ProfileStore:
                                exc_info=True)
                 self._data = {}
 
-    def save(self) -> None:
+    def save(self) -> bool:
         """Write the store out, replacing the file atomically.
 
         Under the lock to the end: two of the daemon's threads finishing out of
@@ -105,21 +109,25 @@ class ProfileStore:
             payload = json.dumps(self._data, indent=1, sort_keys=True,
                                  ensure_ascii=False)
             directory = os.path.dirname(self.path)
-            if directory:
-                os.makedirs(directory, exist_ok=True)
-            handle = tempfile.NamedTemporaryFile(
-                'w', encoding='utf-8', dir=directory or None, delete=False,
-                prefix='profiles-', suffix='.json')
+            temporary = None
             try:
-                with handle:
+                if directory:
+                    os.makedirs(directory, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                        'w', encoding='utf-8', dir=directory or None, delete=False,
+                        prefix='profiles-', suffix='.json') as handle:
+                    temporary = handle.name
                     handle.write(payload)
-                os.replace(handle.name, self.path)
-            except OSError:
+                os.replace(temporary, self.path)
+                return True
+            except (OSError, UnicodeError):
                 logger.warning('could not write %s', self.path, exc_info=True)
-                try:
-                    os.unlink(handle.name)
-                except OSError:
-                    pass
+                if temporary is not None:
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+                return False
 
     # -- reading -----------------------------------------------------------
     def names(self, serial: str) -> list:
@@ -173,6 +181,49 @@ class ProfileStore:
                 self._mark_active(serial, name)
             self.save()
         return entry
+
+    def rename(self, serial: str, name: str, new_name: str) -> dict:
+        """Change only the name, preserving the active marker, timestamp and settings."""
+        wanted = clean_name(name).lower()
+        new_name = clean_name(new_name)
+        with self._lock:
+            profiles = self._data.get(serial, [])
+            entry = next((p for p in profiles if p['name'].lower() == wanted), None)
+            if entry is None:
+                raise ProfileError('no profile called {0!r}'.format(name))
+            if any(p is not entry and p['name'].lower() == new_name.lower() for p in profiles):
+                raise ProfileError('there is already a profile called {0!r}'.format(new_name))
+            old_name = entry['name']
+            if old_name != new_name:
+                entry['name'] = new_name
+                if not self.save():
+                    entry['name'] = old_name
+                    raise ProfileError('could not save the renamed profile')
+            return {'old_name': old_name, 'name': new_name}
+
+    def import_audio(self, serial: str, name: str, audio: dict) -> dict:
+        """Add validated audio settings under a free name, initially inactive."""
+        name = clean_name(name)
+        with self._lock:
+            profiles = self._data.get(serial, [])
+            if len(profiles) >= self.limit:
+                raise ProfileError('this device already has {0} profiles; delete one first'.format(self.limit))
+            names = {p['name'].lower() for p in profiles}
+            candidate = name
+            for index in range(2, self.limit + 2):
+                if candidate.lower() not in names:
+                    break
+                suffix = ' ({0})'.format(index)
+                candidate = name[:MAX_NAME_LENGTH - len(suffix)].rstrip() + suffix
+            entry = _entry(candidate, {'audio': audio})
+            self._data[serial] = profiles + [entry]
+            if not self.save():
+                if profiles:
+                    self._data[serial] = profiles
+                else:
+                    self._data.pop(serial, None)
+                raise ProfileError('could not save the imported profile')
+            return {'name': candidate, 'saved': entry['saved']}
 
     def activate(self, serial: str, name: str) -> None:
         """Make `name` the profile `serial` follows; with no such profile, none."""

@@ -22,6 +22,44 @@ AUDIO_PROFILE_WRITES = (
 )
 
 
+def validate_audio_profile(audio: dict) -> dict:
+    """Validate settings without touching a receiver or a Windows endpoint."""
+    if not isinstance(audio, dict) or set(audio) - {"playback_volume", "microphone_volume", "sidetone", "equalizers"}:
+        raise HidError("Invalid headset audio profile")
+    validated = {}
+    for key in ("playback_volume", "microphone_volume"):
+        if key in audio:
+            value = audio[key]
+            if type(value) is not int or not 0 <= value <= 100:
+                raise HidError("Invalid profile " + key.replace("_", " "))
+            validated[key] = value
+    if "sidetone" in audio:
+        sidetone = audio["sidetone"]
+        if (not isinstance(sidetone, dict) or set(sidetone) != {"enabled", "level"}
+                or type(sidetone.get("enabled")) is not bool or type(sidetone.get("level")) is not int
+                or not 0 <= sidetone["level"] <= protocol.SIDETONE_MAX
+                or sidetone["enabled"] and sidetone["level"] == 0):
+            raise HidError("Invalid profile sidetone")
+        validated["sidetone"] = dict(sidetone)
+    if "equalizers" in audio:
+        equalizers = audio["equalizers"]
+        if not isinstance(equalizers, dict):
+            raise HidError("Invalid profile equalizers")
+        if set(equalizers) - set(equalizer_apo.PRESETS):
+            raise HidError("Unknown profile equalizer direction")
+        validated["equalizers"] = {}
+        for direction, settings in equalizers.items():
+            if not isinstance(settings, dict) or set(settings) - {"enabled", "preset", "bands", "enhancements"}:
+                raise HidError("Invalid profile equalizer settings")
+            effects = settings.get("enhancements", {})
+            if not isinstance(effects, dict) or any(
+                    not isinstance(effect, dict) or set(effect) != {"enabled", "strength"}
+                    for effect in effects.values()):
+                raise HidError("Invalid profile enhancement settings")
+            validated["equalizers"][direction] = equalizer_apo.profile_settings(direction, settings)
+    return validated
+
+
 class AudioProfileRollbackError(DeviceError):
     """A failed switch also failed to restore at least one original setting."""
 
@@ -206,8 +244,10 @@ class BlackShark2020Device(BlackSharkDevice):
 
     def apply_audio_profile(self, audio: dict) -> None:
         """Preflight a complete profile and restore the old settings on failure."""
-        if not isinstance(audio, dict) or set(audio) - {"playback_volume", "microphone_volume", "sidetone", "equalizers"}:
-            raise DeviceError("Invalid headset audio profile")
+        try:
+            audio = validate_audio_profile(audio)
+        except HidError as error:
+            raise DeviceError(str(error)) from error
         with self._lock:
             self._status()
             previous = self.audio_profile_snapshot()
@@ -216,27 +256,18 @@ class BlackShark2020Device(BlackSharkDevice):
                 # Apply complete APO directions before changing hardware
                 # gain, with the playback volume written last.
                 equalizers = audio.get("equalizers", {})
-                if not isinstance(equalizers, dict):
-                    raise HidError("Invalid profile equalizers")
-                for direction, settings in equalizers.items():
-                    if self.host_equalizer is None or direction not in equalizer_apo.PRESETS:
+                for direction, desired in equalizers.items():
+                    if self.host_equalizer is None:
                         raise HidError("Unknown or unavailable profile equalizer")
                     old = previous.get("equalizers", {}).get(direction)
                     if old is None:
                         raise HidError("The profile's equalizer endpoint is unavailable")
-                    desired = equalizer_apo.profile_settings(direction, settings)
                     self.host_equalizer.prepare_profile(direction, desired)
                     if desired != old:
                         operations.append((lambda value, name=direction: self.host_equalizer.apply_profile(name, value),
                                            desired, old))
                 if "sidetone" in audio:
-                    sidetone = audio["sidetone"]
-                    if (not isinstance(sidetone, dict) or type(sidetone.get("enabled")) is not bool
-                            or type(sidetone.get("level")) is not int
-                            or not 0 <= sidetone["level"] <= protocol.SIDETONE_MAX
-                            or sidetone["enabled"] and sidetone["level"] == 0):
-                        raise HidError("Invalid profile sidetone")
-                    desired = {"enabled": sidetone["enabled"], "level": sidetone["level"]}
+                    desired = audio["sidetone"]
                     if desired != previous["sidetone"]:
                         operations.append((lambda value: self._set_sidetone(value["enabled"], value["level"]),
                                            desired, previous["sidetone"]))
@@ -245,7 +276,7 @@ class BlackShark2020Device(BlackSharkDevice):
                     if key not in audio:
                         continue
                     value = audio[key]
-                    if type(value) is not int or not 0 <= value <= 100 or key not in previous:
+                    if key not in previous:
                         raise HidError("Invalid or unavailable profile " + key.replace("_", " "))
                     if value != previous[key]:
                         operations.append((setter, value, previous[key]))

@@ -18,16 +18,27 @@ pub fn spawn(rules: Rules, tx: Sender<Command>, serials: Arc<Mutex<Vec<String>>>
         .name("app-watch".into())
         .spawn(move || {
             let mut last_exe = String::new();
+            let mut last_settings: Option<Settings> = None;
             // What each device was last switched to, and whether a rule did it.
             let mut applied: HashMap<String, (String, bool)> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_millis(1000));
                 let Some(exe) = openrazer_studio_core::process::foreground_exe() else { continue };
-                if exe == last_exe || exe == openrazer_studio_core::install::APP_EXE {
+                if exe == openrazer_studio_core::install::APP_EXE {
+                    continue;
+                }
+                let settings = rules.lock().unwrap().clone();
+                // A rename can change a rule while the same application is
+                // still in front. Re-evaluate only when switching rules change.
+                let rules_changed = last_settings.as_ref().is_none_or(|last| {
+                    last.auto_switch != settings.auto_switch || last.app_rules != settings.app_rules
+                        || last.default_profiles != settings.default_profiles
+                });
+                if exe == last_exe && !rules_changed {
                     continue;
                 }
                 last_exe = exe.clone();
-                let settings = rules.lock().unwrap().clone();
+                last_settings = Some(settings.clone());
                 if !settings.auto_switch {
                     continue;
                 }
@@ -35,7 +46,7 @@ pub fn spawn(rules: Rules, tx: Sender<Command>, serials: Arc<Mutex<Vec<String>>>
                     let want = match settings.rule_for(&exe, &serial) {
                         Some(rule) => Some((rule.profile.clone(), true)),
                         // Leaving a ruled app: back to the default, if there is one.
-                        None if applied.get(&serial).is_some_and(|(_, by_rule)| *by_rule) => {
+                        None if applied.get(&serial).is_some_and(|(_, by_rule)| *by_rule || rules_changed) => {
                             settings.default_profiles.get(&serial).map(|p| (p.clone(), false))
                         }
                         None => None,
