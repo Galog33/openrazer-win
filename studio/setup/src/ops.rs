@@ -233,7 +233,7 @@ pub fn install_with_audio(dir: &Path, options: &Options, repair: bool, audio: bo
     }
     install(dir, options, repair, &Partial(progress))?;
     progress.step(t("Installing Equalizer APO and OpenRazer Dynamics…").into(), 0.85);
-    progress.note(t("In the Equalizer APO Device Selector, select the BlackShark playback and recording devices. If asked to restart, choose to restart later until this setup finishes.").into());
+    progress.note(t("In the Equalizer APO Device Selector, select both headset endpoints (microphone & Headset-speakers). If Equalizer APO asks you to restart, choose “Restart later”. Restart Windows only after the OpenRazer Studio installer has fully completed.").into());
     crate::audio::install()?;
     progress.note(t("Equalizer APO and OpenRazer Dynamics are installed. If Windows requests a restart, restart before testing the audio effects.").into());
     progress.step(t("Done").into(), 1.0);

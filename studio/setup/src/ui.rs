@@ -310,8 +310,8 @@ impl Setup {
     fn audio_options(&mut self, ui: &mut egui::Ui) {
         if crate::audio::has_payload() {
             widgets::panel(ui, t("BlackShark audio components"), |ui| {
-                widgets::toggle_row(ui, t("Install Equalizer APO and OpenRazer Dynamics"), t("Required for the playback and microphone equalizers and audio enhancements. Select both headset endpoints in the Device Selector."), &mut self.audio);
-                if self.audio { widgets::help(ui, t("If Equalizer APO is already installed, its configuration is kept. Choose to restart later until this setup finishes.")); }
+                widgets::toggle_row(ui, t("Install Equalizer APO and OpenRazer Dynamics"), t("Required for the playback and microphone equalizers and audio enhancements. Select both headset endpoints (microphone & Headset-speakers) in the Device Selector."), &mut self.audio);
+                if self.audio { widgets::help(ui, t("If Equalizer APO is already installed, its configuration is kept. If Equalizer APO asks you to restart, choose “Restart later”. Restart Windows only after the OpenRazer Studio installer has fully completed.")); }
             });
         }
     }

@@ -30,6 +30,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Clarify which BlackShark audio endpoints to select and when to restart Windows in the bundled installer.
+
 - Studio removes light background fringes from dark product photo edges and resizes transparent images with alpha-aware filtering, improving the BlackShark illustration on dark panels.
 
 - Add a tiny status lamp to the Home Quick-EQ button. It is green when either usable equalizer is applied, red when off, and neutral when status is unavailable.
