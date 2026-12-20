@@ -47,6 +47,7 @@ struct Setup {
     installed: Option<Installed>,
     dir: String,
     options: Options,
+    audio: bool,
     removal: Removal,
     shared: Arc<Mutex<Shared>>,
     from_temp: bool,
@@ -59,8 +60,8 @@ pub fn run(args: Args) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(t("OpenRazer Studio Setup"))
-            .with_inner_size([720.0, 560.0])
-            .with_resizable(false)
+            .with_inner_size([720.0, if crate::audio::has_payload() { 790.0 } else { 560.0 }])
+            .with_resizable(crate::audio::has_payload())
             .with_maximize_button(false)
             .with_icon(Arc::new(egui::IconData { rgba: icon_rgba(64), width: 64, height: 64 })),
         ..Default::default()
@@ -82,6 +83,7 @@ pub fn run(args: Args) -> eframe::Result<()> {
             } else {
                 saved.unwrap_or_default()
             },
+            audio: args.audio.unwrap_or_else(crate::audio::has_payload),
             removal: args.removal,
             shared: Default::default(),
             from_temp: args.from_temp,
@@ -126,14 +128,15 @@ impl Setup {
         let reporter = Reporter(self.shared.clone(), ctx.clone());
         let dir = PathBuf::from(self.dir.trim());
         let options = self.options.clone();
+        let audio = self.audio;
         let removal = self.removal;
         let from_temp = self.from_temp;
         std::thread::spawn(move || {
             let result = match what {
                 "uninstall" => ops::uninstall(&dir, removal, &reporter),
-                "repair" => ops::install(&dir, &options, true, &reporter),
+                "repair" => ops::install_with_audio(&dir, &options, true, audio, &reporter),
                 // "update", and "install".
-                _ => ops::install(&dir, &options, false, &reporter),
+                _ => ops::install_with_audio(&dir, &options, false, audio, &reporter),
             };
             if what == "uninstall" && from_temp {
                 if let Ok(me) = std::env::current_exe() {
@@ -283,7 +286,11 @@ impl Setup {
                 widgets::link_button(ui, t("Releases"), install::RELEASES);
             });
         }
-        widgets::help(ui, t("Razer device control without Synapse: lighting, DPI, macros and profiles. Installed for you alone, so it never asks for administrator rights, and it can be repaired or removed cleanly at any time."));
+        if crate::audio::has_payload() {
+            widgets::help(ui, t("Install OpenRazer Studio and its BlackShark audio features. All required program files are included. The optional audio components require administrator approval."));
+        } else {
+            widgets::help(ui, t("Razer device control without Synapse: lighting, DPI, macros and profiles. Installed for you alone, so it never asks for administrator rights, and it can be repaired or removed cleanly at any time."));
+        }
         ui.add_enabled_ui(ops::has_payload(), |ui| {
             widgets::panel(ui, t("Install to"), |ui| {
                 ui.horizontal(|ui| {
@@ -295,8 +302,18 @@ impl Setup {
                     }
                 });
             });
+            self.audio_options(ui);
             widgets::panel(ui, t("Options"), |ui| self.options(ui));
         });
+    }
+
+    fn audio_options(&mut self, ui: &mut egui::Ui) {
+        if crate::audio::has_payload() {
+            widgets::panel(ui, t("BlackShark audio components"), |ui| {
+                widgets::toggle_row(ui, t("Install Equalizer APO and OpenRazer Dynamics"), t("Required for the playback and microphone equalizers and audio enhancements. Select both headset endpoints in the Device Selector."), &mut self.audio);
+                if self.audio { widgets::help(ui, t("If Equalizer APO is already installed, its configuration is kept. Choose to restart later until this setup finishes.")); }
+            });
+        }
     }
 
     fn options(&mut self, ui: &mut egui::Ui) {
@@ -315,6 +332,7 @@ impl Setup {
             return;
         };
         widgets::help(ui, &tf("Version {} is installed in {}", &[&installed.version, &installed.dir.display()]));
+        self.audio_options(ui);
         let newer = !installed.version.is_empty() && installed.version != ops::VERSION;
         let choice = |ui: &mut egui::Ui, glyph: &str, title: &str, text: &str, danger: bool| -> bool {
             let (response, _) = widgets::list_row(ui, false, 68.0, |ui| {
