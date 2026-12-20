@@ -76,35 +76,130 @@ pub fn enhancements_page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap
         widgets::plain_panel(ui, |ui| widgets::empty_state(ui, title, &text, |_| {}));
         return;
     }
-    super::device::tab_columns(ui, true, 0.5, |ui, column| {
-        let direction = if column == 0 { "playback" } else { "microphone" };
-        for name in names(&caps["audio"]["host_enhancements"][direction]) {
-            enhancement(app, ui, device, &audio["host_equalizer"][direction], direction, &name);
+    let selection_id = egui::Id::new(("enhancement-selection", &device.serial));
+    let groups = ["playback", "microphone"].map(|direction| {
+        (direction, names(&caps["audio"]["host_enhancements"][direction])
+            .into_iter().filter(|name| effect_info(name).is_some()).collect::<Vec<_>>())
+    });
+    let first = groups.iter().find_map(|(direction, effects)| {
+        effects.first().map(|name| (direction.to_string(), name.clone()))
+    });
+    let mut selected = ui.data_mut(|data| {
+        data.get_temp::<Option<(String, String)>>(selection_id).unwrap_or(first)
+    });
+    if selected.as_ref().is_some_and(|(direction, name)| {
+        !groups.iter().any(|(group, effects)| *group == direction && effects.contains(name))
+    }) {
+        selected = None;
+    }
+
+    let edit = app.edits.entry(device.serial.clone()).or_default();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for (direction, effects) in &groups {
+            if effects.is_empty() {
+                continue;
+            }
+            let state = &audio["host_equalizer"][*direction];
+            ui.horizontal(|ui| {
+                widgets::icon(ui, if *direction == "playback" { icon::HEADSET } else { icon::MICROPHONE }, 15.0, theme::TEXT_DIM);
+                widgets::section_title(ui, direction_label(direction));
+            });
+            let width = ui.available_width();
+            let gap = theme::SPACING;
+            let columns = ((width + gap) / (152.0 + gap)).floor().max(1.0) as usize;
+            let columns = columns.min(effects.len()).min(4);
+            let tile_width = (width - gap * (columns - 1) as f32) / columns as f32;
+            for row in effects.chunks(columns) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for name in row {
+                        let key = (direction.to_string(), name.clone());
+                        let open = selected.as_ref() == Some(&key);
+                        let pending = edit.audio.host_enhancements.get(&key).is_some_and(|draft| draft.dirty);
+                        let active = state["enhancements"][name]["enabled"] == true;
+                        let ready = state["status"] == "ready" && effect_component_ready(state, name);
+                        let Some((title, description, glyph)) = effect_info(name) else { continue };
+                        if effect_tile(ui, tile_width, (title, description, glyph), open, active, pending, ready).clicked() {
+                            selected = if open { None } else { Some(key) };
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
         }
     });
+    ui.data_mut(|data| data.insert_temp(selection_id, selected.clone()));
+    if let Some((direction, name)) = selected {
+        enhancement(app, ui, device, &audio["host_equalizer"][&direction], &direction, &name);
+    }
+}
+
+fn direction_label(direction: &str) -> &'static str {
+    if direction == "playback" { t("Playback") } else { t("Microphone") }
+}
+
+fn effect_info(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name {
+        "bass_boost" => (t("Bass boost"), t("Adds depth to low frequencies, with automatic headroom."), icon::MUSIC),
+        "voice_clarity" => (t("Voice clarity"), t("Emphasizes speech frequencies and reduces muddiness."), icon::CHAT),
+        "normalization" => (t("Volume normalization"), t("Smoothly brings quiet and loud sounds closer together."), icon::SWITCH),
+        "voice_gate" => (t("Voice gate"), t("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice."), icon::FILTER),
+        "noise_suppression" => (t("Noise suppression"), t("Reduces steady background noise during speech. High strength can soften quiet speech details."), icon::SHIELD),
+        _ => return None,
+    })
+}
+
+fn effect_component_ready(state: &Value, name: &str) -> bool {
+    match name {
+        "noise_suppression" => state["noise_ready"] == true,
+        "normalization" | "voice_gate" => state["dynamics_ready"] == true,
+        _ => true,
+    }
+}
+
+/// The tile opens one editor. Its green state comes from the applied effect,
+/// while an unapplied draft is marked independently.
+fn effect_tile(ui: &mut egui::Ui, width: f32, info: (&str, &str, &str), open: bool, active: bool, pending: bool, ready: bool) -> egui::Response {
+    let (title, description, glyph) = info;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, title));
+    let active = active && ready;
+    let hovered = response.hovered() || response.has_focus();
+    let fill = if active { theme::SURFACE_ACTIVE } else if hovered || open { theme::SURFACE_HI } else { theme::SURFACE };
+    let edge = if active {
+        if open || hovered { ACCENT } else { theme::ACCENT_DIM }
+    } else if hovered || open { theme::BORDER_HOVER } else { theme::BORDER };
+    let painter = ui.painter();
+    painter.rect(rect, egui::CornerRadius::same(theme::RADIUS), fill, egui::Stroke::new(if open { 2.0_f32 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    let muted = if active { ACCENT } else { theme::TEXT_DIM };
+    painter.text(rect.left_top() + egui::vec2(13.0, 9.0), egui::Align2::LEFT_TOP, glyph, theme::icon_font(22.0), muted);
+    painter.text(rect.right_top() + egui::vec2(-13.0, 12.0), egui::Align2::RIGHT_TOP,
+        if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, theme::icon_font(12.0), theme::TEXT_DIM);
+    let text = painter.layout(title.to_string(), theme::bold(14.0), theme::TEXT, (width - 26.0).max(1.0));
+    painter.galley(rect.left_top() + egui::vec2(13.0, 36.0), text, theme::TEXT);
+    let (status, colour) = if pending { (t("Pending changes"), theme::WARN) }
+        else if !ready { (t("Unavailable"), theme::TEXT_FAINT) }
+        else if active { (t("On"), ACCENT) }
+        else { (t("Off"), theme::TEXT_DIM) };
+    let dot = rect.left_bottom() + egui::vec2(16.0, -14.0);
+    painter.circle_filled(dot, 3.0, colour);
+    let state_text = widgets::galley_fit(ui, status, theme::body(12.0), colour, width - 36.0);
+    painter.galley(dot + egui::vec2(9.0, -state_text.size().y / 2.0), state_text, colour);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(description)
 }
 
 fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value, direction: &str, name: &str) {
-    let (title, description) = match name {
-        "bass_boost" => (t("Bass boost"), t("Adds depth to low frequencies, with automatic headroom.")),
-        "voice_clarity" => (t("Voice clarity"), t("Emphasizes speech frequencies and reduces muddiness.")),
-        "normalization" => (t("Volume normalization"), t("Smoothly brings quiet and loud sounds closer together.")),
-        "voice_gate" => (t("Voice gate"), t("Reduces microphone sound below the chosen level. Higher thresholds require a louder voice.")),
-        "noise_suppression" => (t("Noise suppression"), t("Reduces steady background noise during speech. High strength can soften quiet speech details.")),
-        _ => return,
-    };
+    let Some((effect_title, description, _)) = effect_info(name) else { return };
+    let title = format!("{} · {}", direction_label(direction), effect_title);
     let serial = device.serial.clone();
     let edit = app.edits.entry(serial.clone()).or_default();
     let revision = edit.audio_profile_revision;
     let Some(draft) = edit.audio.host_enhancements.get_mut(&(direction.to_string(), name.to_string())) else { return };
     let ready = state["status"] == "ready";
-    let dynamics_ready = match name {
-        "noise_suppression" => state["noise_ready"] == true,
-        "normalization" | "voice_gate" => state["dynamics_ready"] == true,
-        _ => true,
-    };
+    let dynamics_ready = effect_component_ready(state, name);
     let mut apply = false;
-    widgets::group(ui, title, |g| {
+    widgets::group(ui, &title, |g| {
         if !ready {
             g.intro(t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements."));
         } else if !dynamics_ready && name == "noise_suppression" {
@@ -112,7 +207,10 @@ fn enhancement(app: &mut App, ui: &mut egui::Ui, device: &Device, state: &Value,
         } else if !dynamics_ready {
             g.intro(t("Install the OpenRazer dynamics component to use this effect."));
         }
-        draft.dirty |= g.switch(t("On"), description, &mut draft.enabled);
+        g.field(t("Status"), description, |ui| {
+            let options = [(false, t("Off").to_string()), (true, t("On").to_string())];
+            draft.dirty |= widgets::segmented(ui, &options, &mut draft.enabled);
+        });
         g.field(if name == "voice_gate" { t("Threshold") } else { t("Strength") }, "", |ui| {
             let can_apply = ready && draft.dirty && (dynamics_ready || !draft.enabled);
             let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };

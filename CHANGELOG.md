@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Put Power first for headsets and replace the long Enhancements lists with compact icon tiles, applied-state indicators and one effect editor with On/Off buttons.
+
 - Remove the Playback and Microphone column headings, dividers and repeated instructions on the Enhancements tab.
 
 - Move sidetone controls into an animated disclosure beside the Microphone heading. The tab retains its green status indicator, tinted background and glowing outline while sidetone is enabled, even when its controls are collapsed.

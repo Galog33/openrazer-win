@@ -300,19 +300,24 @@ fn tabs_for(device: &Device, snap: &Snapshot) -> Vec<Tab> {
     let caps = detail.and_then(|d| d.caps.as_ref());
     let mut tabs = vec![];
     if let Some(caps) = caps {
+        let has_power = caps["battery"] == true || caps["idle_time"] == true;
+        let has_audio = caps["audio"].is_object();
+        if has_audio && has_power {
+            tabs.push(Tab::Power);
+        }
         if caps["dpi"] == true || caps["poll_rate"] == true || caps["keyswitch_optimization"] == true || caps["scroll_mode"] == true || caps["sensor"].is_object() || super::snaptap::shown_on(device) {
             tabs.push(Tab::Performance);
         }
         if caps["zones"].as_object().is_some_and(|z| !z.is_empty()) {
             tabs.push(Tab::Lighting);
         }
-        if caps["audio"].is_object() {
+        if has_audio {
             tabs.push(Tab::Sound);
         }
         if caps["audio"]["host_enhancements"].is_object() {
             tabs.push(Tab::Enhancements);
         }
-        if caps["battery"] == true || caps["idle_time"] == true {
+        if !has_audio && has_power {
             tabs.push(Tab::Power);
         }
     }
@@ -337,8 +342,8 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     header(app, ui, &device, snap);
     let tabs = tabs_for(&device, snap);
     if !tabs.contains(&app.device_ui.tab) {
-        // Ask for Lighting on a device whose zones are still loading, and get it once they are.
-        if !(matches!(app.device_ui.tab, Tab::Lighting | Tab::Sound | Tab::Enhancements) && snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_none()) {
+        // Wait for capabilities before falling back to the device's first tab.
+        if snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_some() {
             app.device_ui.tab = tabs[0];
         }
     }
