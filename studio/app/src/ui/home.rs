@@ -268,7 +268,7 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                     let name = widgets::galley_fit(ui, &super::app::title(device, snap), theme::bold(16.5), TEXT, name_width);
                     let (rect, response) = ui.allocate_exact_size(vec2(name_width, 24.0), Sense::click());
                     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - name.size().y / 2.0), name, TEXT);
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&device.name).clicked() {
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(super::app::product_name(device, caps.as_ref())).clicked() {
                         app.open_device(&serial, None);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -277,9 +277,8 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let bluetooth = caps.as_ref().is_some_and(|c| c["protocol"] == "razer-ble");
-                    let line = format!("{} · {}", kind_label(&device.kind), if bluetooth { "Bluetooth" } else { "USB" });
-                    ui.label(RichText::new(line).size(12.5).color(TEXT_DIM));
+                    let line = format!("{} · {}", kind_label(&device.kind), super::app::connection_summary(caps.as_ref()));
+                    ui.add(egui::Label::new(RichText::new(&line).size(12.5).color(TEXT_DIM)).truncate()).on_hover_text(&line);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if detail.game_mode == Some(true) {
                             widgets::badge(ui, t("Game mode"), theme::WARN);

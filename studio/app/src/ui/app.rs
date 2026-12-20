@@ -12,6 +12,7 @@ use crate::worker::{self, Command, DaemonState, Device, Shared, Snapshot};
 use egui::{pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind};
 use openrazer_studio_core::theme::{self, icon, ACCENT, BORDER_HI, NAV, SURFACE, SURFACE_HI, TEXT, TEXT_DIM, TEXT_FAINT};
 use openrazer_studio_core::{install, t, tf, widgets};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -513,7 +514,7 @@ impl App {
         }
         let sub = widgets::galley_fit(ui, &line, theme::body(11.5), TEXT_FAINT, width);
         painter.galley(pos2(x, rect.center().y + 1.0), sub, TEXT_FAINT);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&device.name).clicked()
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(product_name(device, detail.and_then(|d| d.caps.as_ref()))).clicked()
     }
 
     fn daemon_status(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
@@ -795,11 +796,39 @@ pub fn short_name(name: &str) -> String {
     name.strip_prefix("Razer ").unwrap_or(name).to_string()
 }
 
+pub fn blackshark_2020(caps: Option<&Value>) -> bool {
+    caps.is_some_and(|c| c["protocol"] == "blackshark-2020")
+}
+
+pub fn product_name<'a>(device: &'a Device, caps: Option<&Value>) -> &'a str {
+    if blackshark_2020(caps) { "BlackShark V2 Pro (2020)" } else { &device.name }
+}
+
+/// The physical connection and optional charging port. The 2020 BlackShark
+/// uses its USB-A wireless receiver for audio and Micro-USB for charging.
+/// https://dl.razerzone.com/master-guides/RazerSynapse3/BLACKSHARKV2PRO-00001320-en.pdf
+pub fn connection_info(caps: Option<&Value>) -> (&'static str, Option<&'static str>) {
+    if blackshark_2020(caps) {
+        ("USB-A / 2.4 GHz", Some("Micro-USB"))
+    } else if caps.is_some_and(|c| c["protocol"] == "razer-ble") {
+        ("Bluetooth LE", None)
+    } else {
+        ("USB", None)
+    }
+}
+
+pub fn connection_summary(caps: Option<&Value>) -> String {
+    let (transport, charging_port) = connection_info(caps);
+    let transport = if transport == "Bluetooth LE" { "Bluetooth" } else { transport };
+    charging_port.map_or_else(|| transport.to_string(), |port| format!("{port} • {transport}"))
+}
+
 /// The name to show for `device`: short, and with the end of its serial when
 /// another device here has the same name -- two headsets of one model would
 /// otherwise look like one device listed twice.
 pub fn title(device: &Device, snap: &Snapshot) -> String {
-    let name = short_name(&device.name);
+    let caps = snap.details.get(&device.serial).and_then(|d| d.caps.as_ref());
+    let name = short_name(product_name(device, caps));
     if snap.devices.iter().filter(|d| d.name == device.name).count() < 2 {
         return name;
     }
@@ -871,6 +900,21 @@ mod tests {
 
     fn device(serial: &str, name: &str) -> Device {
         Device { serial: serial.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn blackshark_uses_its_short_model_name_and_physical_connections() {
+        let headset = device("BS1", "Razer BlackShark V2 Pro (2020, Wireless)");
+        let caps = serde_json::json!({"protocol": "blackshark-2020"});
+        let mut snap = Snapshot::default();
+        snap.details.insert(headset.serial.clone(), crate::worker::Detail { caps: Some(caps.clone()), ..Default::default() });
+        assert_eq!(title(&headset, &snap), "BlackShark V2 Pro (2020)");
+        assert_eq!(connection_summary(Some(&caps)), "Micro-USB • USB-A / 2.4 GHz");
+        assert_eq!(connection_info(Some(&caps)), ("USB-A / 2.4 GHz", Some("Micro-USB")));
+        assert_eq!(connection_summary(None), "USB");
+        let bluetooth = serde_json::json!({"protocol": "razer-ble"});
+        assert_eq!(connection_summary(Some(&bluetooth)), "Bluetooth");
+        assert_eq!(connection_info(Some(&bluetooth)), ("Bluetooth LE", None));
     }
 
     #[test]

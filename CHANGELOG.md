@@ -30,6 +30,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Use the mixed-case BlackShark V2 Pro (2020) model name in Studio and show its Micro-USB charging port and USB-A 2.4 GHz receiver.
+
 - Clarify which BlackShark audio endpoints to select and when to restart Windows in the bundled installer.
 
 - Studio removes light background fringes from dark product photo edges and resizes transparent images with alpha-aware filtering, improving the BlackShark illustration on dark panels.

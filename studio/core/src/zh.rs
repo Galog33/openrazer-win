@@ -272,6 +272,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Firmware", "固件"),
     ("LED matrix", "LED 矩阵"),
     ("Connected through", "连接方式"),
+    ("Charging port", "充电接口"),
     ("Bluetooth address", "Bluetooth 地址"),
     ("What it can do", "支持的功能"),
     ("DPI", "DPI"),
