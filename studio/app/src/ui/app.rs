@@ -377,6 +377,19 @@ impl eframe::App for App {
             self.clear_microphone_test();
         }
 
+        // A Home popup must not reopen when returning from another page.
+        if self.device_ui.quick_eq.as_ref().is_some_and(|serial| {
+            self.page != Page::Home || !snap.devices.iter().any(|device| &device.serial == serial)
+                || !snap.details.get(serial).and_then(|detail| detail.caps.as_ref()).is_some_and(super::audio::has_quick_eq)
+        }) {
+            if let Some(serial) = self.device_ui.quick_eq.take() {
+                ctx.memory_mut(|memory| {
+                    if memory.is_popup_open(super::audio::quick_eq_popup_id(&serial)) {
+                        memory.close_popup();
+                    }
+                });
+            }
+        }
         self.toast_area(ctx, &snap);
         self.capture(ctx, &snap);
     }
@@ -624,9 +637,11 @@ impl App {
             };
             self.page = page;
             if page == Page::Home && parts.get(1) == Some(&"quick-eq") {
-                self.device_ui.quick_eq = snap.devices.iter().find(|device| {
+                if let Some(device) = snap.devices.iter().find(|device| {
                     snap.details.get(&device.serial).and_then(|detail| detail.caps.as_ref()).is_some_and(super::audio::has_quick_eq)
-                }).map(|device| device.serial.clone());
+                }) {
+                    ctx.memory_mut(|memory| memory.open_popup(super::audio::quick_eq_popup_id(&device.serial)));
+                }
             }
             if let (Page::Updates, Some(state)) = (page, parts.get(1)) {
                 self.updates.pretend(state);

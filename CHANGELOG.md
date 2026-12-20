@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Replace the modal Home Quick-EQ with an anchored, non-modal popup showing both compact ten-band equalizers, applied power states and I/O controls. Preset and band edits retain the shared Apply workflow.
+
 - Remove the redundant battery and sleep timer chips from About and hide the capability section when no other features are reported.
 
 - Move the microphone test into a collapsible microphone-icon button beside Playback. Collapsing the tool clears its Studio-owned test recording and stops any test playback.

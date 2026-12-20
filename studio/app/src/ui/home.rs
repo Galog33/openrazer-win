@@ -79,7 +79,6 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             });
         }
     });
-    super::audio::quick_eq_dialog(app, ui, snap);
 }
 
 /// The daemon is up but has not finished its first look for devices: its
@@ -309,10 +308,9 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                     let half = ((ui.available_width() - 8.0) / 2.0).floor();
                     let has_lights = caps.as_ref().and_then(|c| c["zones"].as_object()).is_some_and(|z| !z.is_empty());
                     let quick_eq = caps.as_ref().is_some_and(super::audio::has_quick_eq);
-                    if quick_eq {
-                        if ui.add(Button::secondary(t("Quick-EQ"))).clicked() {
-                            app.device_ui.quick_eq = Some(serial.clone());
-                        }
+                    if let Some(caps) = caps.as_ref().filter(|_| quick_eq) {
+                        let trigger = ui.add(Button::secondary(t("Quick-EQ")).icon(icon::CHEVRON_DOWN));
+                        super::audio::quick_eq_popup(app, ui, device, caps, detail.audio.as_ref(), &trigger);
                     } else if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
                         if ui.add(Button::secondary(t("Sound")).icon(icon::MUSIC).width(half)).clicked() {
                             app.open_device(&serial, Some(Tab::Sound));

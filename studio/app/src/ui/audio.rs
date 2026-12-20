@@ -11,6 +11,7 @@ use openrazer_studio_core::widgets::{self, Button};
 use openrazer_studio_core::t;
 use serde_json::{json, Value};
 use std::cell::Cell;
+use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 /// How often to refresh the audio state while it is on screen.
@@ -281,13 +282,13 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
         super::device::tab_columns(ui, true, 0.5, |ui, column| {
             if column == 0 {
                 playback(app, ui, device, &audio, &caps);
-                host_equalizer(app, ui, device, &caps, &audio, "playback", true);
+                host_equalizer(app, ui, device, &caps, &audio, "playback");
                 if caps["audio"]["playback_eq_by_app"] == true {
                     game_equalizer(app, ui, device, &caps, &audio);
                 }
             } else {
                 microphone(app, ui, device, &audio, &caps);
-                host_equalizer(app, ui, device, &caps, &audio, "microphone", true);
+                host_equalizer(app, ui, device, &caps, &audio, "microphone");
             }
         });
         receiver(app, ui, device, &audio, &leds);
@@ -524,67 +525,221 @@ pub fn has_quick_eq(caps: &Value) -> bool {
     presets["playback"].is_object() && presets["microphone"].is_object()
 }
 
-/// Reuse the two Sound panels and their shared audio drafts from Home.
-pub fn quick_eq_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
-    let Some(serial) = app.device_ui.quick_eq.clone() else { return };
-    let Some(device) = snap.devices.iter().find(|d| d.serial == serial) else {
-        app.device_ui.quick_eq = None;
+pub fn quick_eq_popup_id(serial: &str) -> egui::Id {
+    egui::Id::new(("quick-eq-popup", serial))
+}
+
+/// An anchored, non-modal popup leaves the Home controls usable.
+pub fn quick_eq_popup(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: Option<&Value>, trigger: &egui::Response) {
+    let serial = &device.serial;
+    let id = quick_eq_popup_id(serial);
+    if trigger.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(id));
+    }
+    if !ui.memory(|memory| memory.is_popup_open(id)) {
+        if app.device_ui.quick_eq.as_deref() == Some(serial) {
+            app.device_ui.quick_eq = None;
+        }
         return;
-    };
-    let detail = snap.details.get(&serial);
-    let caps = detail.and_then(|detail| detail.caps.as_ref());
-    let audio = detail.and_then(|detail| detail.audio.as_ref());
+    }
+    app.device_ui.quick_eq = Some(serial.clone());
     if app.device_ui.audio_read.is_none_or(|at| at.elapsed() >= MIC_POLL) {
         app.device_ui.audio_read = Some(Instant::now());
         app.send(Command::ReadAudio(serial.clone()));
     }
-    let screen = ui.ctx().screen_rect().size();
-    let mut close = false;
-    let frame = egui::Frame::new().fill(theme::SURFACE)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER_HI))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS))
-        .shadow(theme::shadow()).inner_margin(20);
-    let modal = egui::Modal::new(egui::Id::new(("quick-eq", &serial))).frame(frame).show(ui.ctx(), |ui| {
-        ui.set_width((screen.x - 96.0).clamp(280.0, 1040.0));
-        ui.label(egui::RichText::new(t("Quick-EQ")).font(theme::bold(18.0)).color(theme::TEXT));
-        if let (Some(caps), Some(audio)) = (caps, audio) {
-            if audio["connected"] == true && has_quick_eq(caps) {
-                if ["playback", "microphone"].into_iter().any(|direction| audio["host_equalizer"][direction]["status"] == "ready") {
-                    ui.label(widgets::dim(t("Windows audio processing through Equalizer APO. Changes take effect after Apply.")));
-                }
-                egui::ScrollArea::vertical().id_salt(("quick-eq-scroll", &serial))
-                    .max_height((screen.y - 150.0).max(150.0)).show(ui, |ui| {
-                        super::device::tab_columns(ui, true, 0.5, |ui, column| {
-                            let direction = if column == 0 { "playback" } else { "microphone" };
-                            host_equalizer(app, ui, device, caps, audio, direction, false);
-                        });
+    let screen = ui.ctx().screen_rect();
+    let above = trigger.rect.top() - screen.top();
+    let below = screen.bottom() - trigger.rect.bottom();
+    let position = if below < 390.0 && above > below { egui::AboveOrBelow::Above } else { egui::AboveOrBelow::Below };
+    let vertical_room = if position == egui::AboveOrBelow::Above { above } else { below };
+    egui::popup::popup_above_or_below_widget(ui, id, trigger, position, egui::popup::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_width((screen.width() - 48.0).clamp(280.0, 530.0));
+        ui.spacing_mut().item_spacing.y = 6.0;
+        if let Some(audio) = audio {
+            if audio["connected"] == true {
+                // The popup starts at its trigger's small size; give the scroll
+                // area its intended viewport before measuring the two editors.
+                let height = (vertical_room - 16.0).clamp(160.0, 365.0);
+                ui.set_height(height);
+                egui::ScrollArea::vertical().id_salt(("quick-eq-scroll", serial))
+                    .max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                        quick_eq_editor(app, ui, device, caps, audio, "playback");
+                        ui.add_space(4.0);
+                        widgets::divider(ui);
+                        ui.add_space(4.0);
+                        quick_eq_editor(app, ui, device, caps, audio, "microphone");
                     });
-            } else if audio["connected"] != true {
+            } else {
                 let (title, text) = unreachable(audio);
                 widgets::empty_state(ui, title, &text, |_| {});
-            } else {
-                ui.label(widgets::dim(t("Not reported yet.")));
             }
         } else {
             ui.spinner();
         }
-        widgets::divider(ui);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = ui.add(Button::secondary(t("Close")).min_width(100.0)).clicked();
-        });
     });
-    if close || modal.should_close() {
+    if !ui.memory(|memory| memory.is_popup_open(id)) {
         app.device_ui.quick_eq = None;
     }
 }
 
-fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str, show_ready_intro: bool) {
+/// A two-position amplifier-style rocker. The O side is neutral, I green.
+/// The selected position is the draft; the nearby status reports the applied EQ.
+fn eq_power_rocker(ui: &mut egui::Ui, enabled: &mut bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0, 28.0), egui::Sense::hover());
+    let painter = ui.painter().clone();
+    painter.rect(rect, egui::CornerRadius::same(5), theme::WELL, egui::Stroke::new(1.0_f32, theme::BORDER_HI), egui::StrokeKind::Inside);
+    let mut changed = false;
+    for (index, on, label) in [(0, false, t("Off")), (1, true, t("On"))] {
+        let cell = egui::Rect::from_min_size(rect.min + egui::vec2(2.0 + index as f32 * 30.0, 2.0), egui::vec2(30.0, 24.0));
+        let hit = ui.interact(cell, response.id.with(index), egui::Sense::click());
+        let selected = *enabled == on;
+        hit.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label));
+        let hovered = ui.is_enabled() && (hit.hovered() || hit.has_focus());
+        let colour = if !ui.is_enabled() { theme::TEXT_FAINT }
+            else if selected && on { ACCENT }
+            else if selected || hovered { theme::TEXT }
+            else { theme::TEXT_DIM };
+        if selected || hovered {
+            let fill = if selected && on && ui.is_enabled() { theme::SURFACE_ACTIVE } else { theme::SURFACE_HOVER };
+            let edge = if selected && on && ui.is_enabled() { theme::ACCENT_DIM } else { theme::BORDER_HOVER };
+            painter.rect(cell, egui::CornerRadius::same(3), fill, egui::Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+        }
+        if on {
+            painter.line_segment([cell.center() - egui::vec2(0.0, 5.0), cell.center() + egui::vec2(0.0, 5.0)], egui::Stroke::new(2.0_f32, colour));
+        } else {
+            painter.circle_stroke(cell.center(), 5.0, egui::Stroke::new(1.6_f32, colour));
+        }
+        if hit.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() && !selected {
+            *enabled = on;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn quick_eq_editor(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str) {
+    let serial = &device.serial;
+    let config = &caps["audio"]["host_equalizer"];
+    let state = &audio["host_equalizer"][direction];
+    let ready = state["status"] == "ready";
+    let Some(presets) = config["presets"][direction].as_object() else { return };
+    let Some(frequencies) = config["frequencies"].as_array() else { return };
+    let range = config["range"][0].as_f64().unwrap_or(-12.0)..=config["range"][1].as_f64().unwrap_or(12.0);
+    let edit = app.edits.entry(serial.clone()).or_default();
+    let Some(draft) = edit.audio.host_equalizers.get_mut(direction) else {
+        ui.spinner();
+        return;
+    };
+    let title = if direction == "playback" { t("Output equalizer") } else { t("Microphone equalizer") };
+    let mut apply = false;
+    ui.push_id(("quick-eq", serial, direction), |ui| {
+        ui.horizontal(|ui| {
+            widgets::icon(ui, if direction == "playback" { icon::HEADSET } else { icon::MICROPHONE }, 16.0, theme::TEXT_DIM);
+            widgets::heading(ui, title);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(ready, |ui| {
+                    draft.dirty |= eq_power_rocker(ui, &mut draft.enabled);
+                });
+                let active = state["enabled"] == true;
+                let (label, colour) = if !ready { (t("Unavailable"), theme::WARN) }
+                    else if active { (t("On"), ACCENT) }
+                    else { (t("Off"), theme::TEXT_DIM) };
+                widgets::badge(ui, label, colour);
+                if draft.dirty {
+                    widgets::badge(ui, t("Pending changes"), theme::WARN);
+                }
+            });
+        });
+        if !ready {
+            widgets::help(ui, if state["status"] == "attach" {
+                t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.")
+            } else {
+                t("Install Equalizer APO to use this equalizer.")
+            });
+        }
+        // Keep the presets and editing actions on one line to leave room for both curves.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let can_apply = ready && draft.dirty;
+                let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+                apply = ui.add(button.small().enabled(can_apply)).clicked();
+                if ui.add(widgets::IconButton::new(icon::REFRESH, t("Reset bands")).enabled(ready && draft.enabled)).clicked() {
+                    draft.bands.fill(0.0);
+                    draft.preset = "default".into();
+                    draft.dirty = true;
+                }
+                ui.add_enabled_ui(ready && draft.enabled, |ui| host_eq_presets(ui, presets, draft));
+            });
+        });
+        // Keep both curves visible, even with their EQ switched off.
+        ui.add_enabled_ui(ready && draft.enabled, |ui| {
+            ui.spacing_mut().interact_size.y = 22.0;
+            host_eq_bands(ui, frequencies, draft, range, 52.0);
+        });
+    });
+    if apply {
+        apply_host_eq(app, serial, direction);
+    }
+}
+
+fn host_eq_presets(ui: &mut egui::Ui, presets: &serde_json::Map<String, Value>, draft: &mut super::edit::HostEqEdit) {
+    let options: Vec<(String, String)> = ["default", "game", "movie", "music", "mic_boost", "broadcast", "conference", "custom"]
+        .into_iter().filter(|preset| presets.contains_key(*preset))
+        .map(|preset| (preset.to_string(), preset_label(preset).to_string())).collect();
+    if widgets::segmented(ui, &options, &mut draft.preset) {
+        if draft.preset != "custom" {
+            if let Some(bands) = presets[&draft.preset].as_array() {
+                draft.bands = bands.iter().filter_map(Value::as_f64).collect();
+            }
+        }
+        draft.dirty = true;
+    }
+}
+
+fn host_eq_bands(ui: &mut egui::Ui, frequencies: &[Value], draft: &mut super::edit::HostEqEdit, range: RangeInclusive<f64>, height: f32) {
+    // Split the octave layout into two rows only when one would be too narrow.
+    let count = if ui.available_width() >= 470.0 { 10 } else { 5 };
+    let original_width = ui.spacing().slider_width;
+    ui.spacing_mut().slider_width = height;
+    for start in (0..frequencies.len()).step_by(count) {
+        ui.columns(count, |columns| {
+            for (offset, column) in columns.iter_mut().enumerate() {
+                let index = start + offset;
+                let Some(frequency) = frequencies.get(index).and_then(Value::as_i64) else { continue };
+                let Some(gain) = draft.bands.get_mut(index) else { continue };
+                column.push_id(index, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(format!("{gain:+.0} {}", t("dB"))).size(12.0));
+                        if ui.add(egui::Slider::new(gain, range.clone()).vertical().step_by(1.0).show_value(false)).changed() {
+                            draft.preset = "custom".into();
+                            draft.dirty = true;
+                        }
+                        ui.label(egui::RichText::new(band_label(frequency)).size(11.0));
+                    });
+                });
+            }
+        });
+    }
+    ui.spacing_mut().slider_width = original_width;
+}
+
+fn apply_host_eq(app: &mut App, serial: &str, direction: &str) {
+    let edit = app.edits.entry(serial.to_string()).or_default();
+    let revision = edit.audio_profile_revision;
+    let Some(draft) = edit.audio.host_equalizers.get_mut(direction) else { return };
+    let gains: Vec<i64> = draft.bands.iter().map(|gain| gain.round() as i64).collect();
+    let request = json!({"direction": direction, "enabled": draft.enabled, "preset": draft.preset, "bands": gains});
+    draft.dirty = false;
+    edit.touch();
+    app.send(profile_call(serial, "set_host_equalizer", request, revision));
+}
+
+fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str) {
     let serial = device.serial.clone();
     let config = &caps["audio"]["host_equalizer"];
     let state = &audio["host_equalizer"][direction];
     let ready = state["status"] == "ready";
     let edit = app.edits.entry(serial.clone()).or_default();
-    let revision = edit.audio_profile_revision;
     let Some(draft) = edit.audio.host_equalizers.get_mut(direction) else { return };
     let Some(presets) = config["presets"][direction].as_object() else { return };
     let Some(frequencies) = config["frequencies"].as_array() else { return };
@@ -595,9 +750,9 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         ui.ctx(), egui::Id::new(("host-eq-panel", &serial, direction)), draft.enabled);
     let mut apply = false;
     widgets::group(ui, title, |g| {
-        if ready && show_ready_intro {
+        if ready {
             g.intro(t("Windows audio processing through Equalizer APO. Changes take effect after Apply."));
-        } else if !ready {
+        } else {
             g.intro(if state["status"] == "attach" {
                 t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.")
             } else {
@@ -612,47 +767,11 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         draft.dirty |= g.switch(t("Use the equalizer"), "", &mut draft.enabled);
         disclosure.set_open(draft.enabled);
         g.collapsing_rows(&mut disclosure, |g| {
-            let options: Vec<(String, String)> = ["default", "game", "movie", "music", "mic_boost", "broadcast", "conference", "custom"]
-                .into_iter().filter(|preset| presets.contains_key(*preset))
-                .map(|preset| (preset.to_string(), preset_label(preset).to_string())).collect();
             g.custom(|ui| {
-                widgets::stacked(ui, t("Preset"), |ui| {
-                    if widgets::segmented(ui, &options, &mut draft.preset) {
-                        if draft.preset != "custom" {
-                            if let Some(bands) = presets[&draft.preset].as_array() {
-                                draft.bands = bands.iter().filter_map(Value::as_f64).collect();
-                            }
-                        }
-                        draft.dirty = true;
-                    }
-                });
+                widgets::stacked(ui, t("Preset"), |ui| host_eq_presets(ui, presets, draft));
             });
             g.custom(|ui| {
-                // Use the octave layout of a graphic EQ. On narrow windows split
-                // into two rows so the frequency and dB values remain readable.
-                let count = if ui.available_width() >= 470.0 { 10 } else { 5 };
-                let original_width = ui.spacing().slider_width;
-                ui.spacing_mut().slider_width = 100.0;
-                for start in (0..frequencies.len()).step_by(count) {
-                    ui.columns(count, |columns| {
-                        for (offset, column) in columns.iter_mut().enumerate() {
-                            let index = start + offset;
-                            let Some(frequency) = frequencies.get(index).and_then(Value::as_i64) else { continue };
-                            let Some(gain) = draft.bands.get_mut(index) else { continue };
-                            column.push_id(("host-eq", &serial, direction, index), |ui| {
-                                ui.vertical_centered(|ui| {
-                                    ui.label(egui::RichText::new(format!("{gain:+.0} {}", t("dB"))).size(12.0));
-                                    if ui.add(egui::Slider::new(gain, low..=high).vertical().step_by(1.0).show_value(false)).changed() {
-                                        draft.preset = "custom".into();
-                                        draft.dirty = true;
-                                    }
-                                    ui.label(egui::RichText::new(band_label(frequency)).size(11.0));
-                                });
-                            });
-                        }
-                    });
-                }
-                ui.spacing_mut().slider_width = original_width;
+                ui.push_id(("host-eq", &serial, direction), |ui| host_eq_bands(ui, frequencies, draft, low..=high, 100.0));
             });
         });
         // A disabled, dirty draft still needs Apply to send the off setting.
@@ -672,11 +791,7 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         }
     });
     if apply {
-        let gains: Vec<i64> = draft.bands.iter().map(|gain| gain.round() as i64).collect();
-        let request = json!({"direction": direction, "enabled": draft.enabled, "preset": draft.preset, "bands": gains});
-        draft.dirty = false;
-        edit.touch();
-        app.send(profile_call(&serial, "set_host_equalizer", request, revision));
+        apply_host_eq(app, &serial, direction);
     }
 }
 
