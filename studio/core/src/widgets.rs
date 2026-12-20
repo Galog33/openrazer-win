@@ -108,7 +108,7 @@ pub fn panel<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A panel with actions on the right of its title row.
 pub fn panel_with<R>(ui: &mut Ui, title: &str, actions: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
-    boxed(ui, title, Tone::Plain, actions, |ui, _| add(ui))
+    boxed(ui, title, Tone::Plain, false, actions, |ui, _| add(ui))
 }
 
 /// A panel without a title: tiles, empty states.
@@ -278,26 +278,31 @@ enum Tone {
     Danger,
 }
 
-/// A group's title, with `head` right-aligned in the same row.
-fn title_row(ui: &mut Ui, title: &str, tone: Tone, indent: f32, height: f32, head: impl FnOnce(&mut Ui)) {
+/// A group's title, with `head` beside it or right-aligned in the same row.
+fn title_row(ui: &mut Ui, title: &str, tone: Tone, indent: f32, height: f32, inline: bool, head: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
     ui.allocate_ui_with_layout(vec2(width, height), Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(vec2(width, height));
         ui.add_space(indent);
         let colour = if tone == Tone::Danger { DANGER } else { TEXT };
         ui.label(RichText::new(title).font(theme::bold(15.0)).color(colour));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            ui.add_space(indent);
+        if inline {
+            ui.add_space(8.0);
             head(ui);
-        });
+        } else {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.add_space(indent);
+                head(ui);
+            });
+        }
     });
 }
 
 /// The frame of a panel or a group in the current look. `head` goes at the
 /// right of its title row; `add` draws the inside and is told, through the
 /// cell, whether it ended with a strip of commands.
-fn boxed<R>(ui: &mut Ui, title: &str, tone: Tone, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui, &Cell<bool>) -> R) -> R {
+fn boxed<R>(ui: &mut Ui, title: &str, tone: Tone, inline: bool, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui, &Cell<bool>) -> R) -> R {
     let footer = Cell::new(false);
     match look() {
         Look::Cards => {
@@ -311,7 +316,7 @@ fn boxed<R>(ui: &mut Ui, title: &str, tone: Tone, head: impl FnOnce(&mut Ui), ad
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if !title.is_empty() {
-                        title_row(ui, title, tone, (CARD_PAD - 1) as f32, 52.0, head);
+                        title_row(ui, title, tone, (CARD_PAD - 1) as f32, 52.0, inline, head);
                     }
                     let top = if title.is_empty() { CARD_PAD - 1 } else { 0 };
                     Frame::new()
@@ -335,7 +340,7 @@ fn boxed<R>(ui: &mut Ui, title: &str, tone: Tone, head: impl FnOnce(&mut Ui), ad
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if !title.is_empty() {
                     ui.add_space(8.0);
-                    title_row(ui, title, tone, indent, 36.0, head);
+                    title_row(ui, title, tone, indent, 36.0, inline, head);
                     divider(ui);
                 }
                 ui.add_space(10.0);
@@ -483,6 +488,23 @@ impl Group<'_> {
         add(self.ui)
     }
 
+    /// Settings rows in an animated disclosure, without a gap or separator
+    /// when it is closed. Keep the closing controls inactive until hidden.
+    pub fn collapsing_rows(&mut self, state: &mut egui::collapsing_header::CollapsingState, add: impl FnOnce(&mut Group)) {
+        if state.openness(self.ui.ctx()) <= 0.0 {
+            state.store(self.ui.ctx());
+            return;
+        }
+        self.next();
+        let open = state.is_open();
+        state.show_body_unindented(self.ui, |ui| {
+            ui.add_enabled_ui(open, |ui| {
+                let mut group = Group { ui, rows: 0, tone: self.tone, footer: self.footer };
+                add(&mut group);
+            });
+        });
+    }
+
     /// More about the row above: muted, after an (i).
     pub fn note(&mut self, text: &str) {
         note(self.ui, theme::icon::INFO, TEXT_FAINT, text);
@@ -594,8 +616,8 @@ pub fn setting_row(ui: &mut Ui, label: &str, help_text: &str, slot: f32, control
     });
 }
 
-fn group_with<R>(ui: &mut Ui, title: &str, tone: Tone, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Group) -> R) -> R {
-    boxed(ui, title, tone, head, |ui, footer| {
+fn group_with<R>(ui: &mut Ui, title: &str, tone: Tone, inline: bool, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Group) -> R) -> R {
+    boxed(ui, title, tone, inline, head, |ui, footer| {
         let mut group = Group { ui, rows: 0, tone, footer };
         add(&mut group)
     })
@@ -603,18 +625,23 @@ fn group_with<R>(ui: &mut Ui, title: &str, tone: Tone, head: impl FnOnce(&mut Ui
 
 /// A group of settings under a title. `add` puts rows in the [`Group`].
 pub fn group<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Group) -> R) -> R {
-    group_with(ui, title, Tone::Plain, |_| {}, add)
+    group_with(ui, title, Tone::Plain, false, |_| {}, add)
 }
 
 /// A group with `head` at the right of its title: a count, a badge, a button
 /// for the whole group.
 pub fn headed_group<R>(ui: &mut Ui, title: &str, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Group) -> R) -> R {
-    group_with(ui, title, Tone::Plain, head, add)
+    group_with(ui, title, Tone::Plain, false, head, add)
+}
+
+/// A group with a control immediately beside its title.
+pub fn inline_headed_group<R>(ui: &mut Ui, title: &str, head: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Group) -> R) -> R {
+    group_with(ui, title, Tone::Plain, true, head, add)
 }
 
 /// A group of things that cannot be undone, edged in red in either look.
 pub fn danger_group<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Group) -> R) -> R {
-    group_with(ui, title, Tone::Danger, |_| {}, add)
+    group_with(ui, title, Tone::Danger, false, |_| {}, add)
 }
 
 /// A group with how it stands at the right of its title and, when `on` is
@@ -625,6 +652,7 @@ pub fn switched_group<R>(ui: &mut Ui, title: &str, standing: Standing, state: &s
         ui,
         title,
         Tone::Plain,
+        false,
         |ui| {
             if let Some(on) = on {
                 flipped = toggle(ui, on).changed();
@@ -1694,6 +1722,27 @@ pub fn colour_picker(ui: &mut Ui, id_salt: impl Hash, colour: &mut Color32, widt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collapsed_settings_do_not_render_or_take_a_row() {
+        for open in [false, true] {
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let footer = Cell::new(false);
+                    let mut group = Group { ui, rows: 0, tone: Tone::Plain, footer: &footer };
+                    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, Id::new("test-disclosure"), open);
+                    let mut rendered = false;
+                    group.collapsing_rows(&mut state, |g| {
+                        rendered = true;
+                        g.ui.label("settings");
+                    });
+                    assert_eq!(rendered, open);
+                    assert_eq!(group.rows, usize::from(open));
+                });
+            });
+        }
+    }
 
     #[test]
     fn colours_go_to_hsv_and_back() {

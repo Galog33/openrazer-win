@@ -321,6 +321,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Right now", "当前"),
     ("The mute button on the headset decides this.", "这由耳机上的静音按钮决定。"),
     ("Hear your own voice", "听到自己的声音"),
+    ("Sidetone", "侧音"),
     ("Microphone input level", "麦克风输入音量"),
     ("Adjusts the headset's hardware microphone gain through Windows.", "通过 Windows 调整耳机麦克风的硬件增益。"),
     ("Playback", "播放"),

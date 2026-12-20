@@ -30,6 +30,8 @@ uses [semantic versioning](https://semver.org/).
 
 - Remove the Playback and Microphone column headings, dividers and repeated instructions on the Enhancements tab.
 
+- Move sidetone controls into an animated disclosure beside the Microphone heading. The tab retains its green status indicator, tinted background and glowing outline while sidetone is enabled, even when its controls are collapsed.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

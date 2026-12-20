@@ -10,6 +10,7 @@ use openrazer_studio_core::theme::{self, icon, ACCENT};
 use openrazer_studio_core::widgets::{self, Button};
 use openrazer_studio_core::t;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// How often to refresh the audio state while it is on screen.
@@ -549,6 +550,48 @@ fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {
     }
 }
 
+pub fn sidetone_panel_id(serial: &str) -> egui::Id {
+    egui::Id::new(("sidetone-panel", serial))
+}
+
+fn sidetone_tab(ui: &mut egui::Ui, active: bool, open: bool) -> egui::Response {
+    let title = t("Sidetone");
+    let label = widgets::galley(ui, title, theme::body(13.5), theme::TEXT, 0.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2((label.size().x + 59.0).max(116.0), theme::CONTROL_H_SM), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, title));
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let radius = egui::CornerRadius::same(theme::RADIUS_SM + 1);
+        let (fill, edge, dot) = if active {
+            let fill = if hovered { egui::Color32::from_rgb(35, 57, 29) } else { theme::SURFACE_ACTIVE };
+            let edge = if open || hovered { ACCENT } else { egui::Color32::from_rgb(62, 177, 42) };
+            let glow = egui::epaint::Shadow { offset: [0, 0], blur: 10, spread: 1, color: ACCENT.gamma_multiply(0.20) };
+            ui.painter().add(glow.as_shape(rect, radius));
+            (fill, edge, ACCENT)
+        } else {
+            let fill = if hovered || open { theme::SURFACE_HI } else { theme::SURFACE };
+            let edge = if hovered || open { theme::BORDER_HOVER } else { theme::BORDER_HI };
+            (fill, edge, theme::TEXT_FAINT)
+        };
+        let painter = ui.painter();
+        painter.rect(rect, radius, fill, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+        let indicator = egui::pos2(rect.left() + 14.0, rect.center().y);
+        if active {
+            painter.circle_filled(indicator, 5.5, ACCENT.gamma_multiply(0.16));
+        }
+        painter.circle_filled(indicator, 3.0, dot);
+        painter.galley(egui::pos2(rect.left() + 25.0, rect.center().y - label.size().y / 2.0), label, theme::TEXT);
+        let chevron = egui::pos2(rect.right() - 13.0, rect.center().y);
+        let direction = if open { -1.0 } else { 1.0 };
+        painter.add(egui::Shape::line(vec![
+            chevron + egui::vec2(-3.5, -2.0 * direction),
+            chevron + egui::vec2(0.0, 1.5 * direction),
+            chevron + egui::vec2(3.5, -2.0 * direction),
+        ], egui::Stroke::new(1.3, if active { ACCENT } else { theme::TEXT_DIM })));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {
     let serial = device.serial.clone();
     let mut send: Vec<Command> = Vec::new();
@@ -558,7 +601,46 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
     // A headset with nothing to set about its microphone still has the rest.
     let has_sidetone = audio["sidetone"].is_boolean();
     let title = if has_sidetone || audio["microphone_muted"].is_boolean() || audio["microphone_noise_cancelling"].is_boolean() { t("Microphone") } else { t("Headset") };
-    widgets::group(ui, title, |g| {
+    let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), sidetone_panel_id(&serial), false);
+    let open = Cell::new(disclosure.is_open());
+    let active = edit.audio.sidetone;
+    widgets::inline_headed_group(ui, title, |ui| {
+        if has_sidetone && sidetone_tab(ui, active, open.get()).clicked() {
+            open.set(!open.get());
+        }
+    }, |g| {
+        if has_sidetone {
+            disclosure.set_open(open.get());
+            g.collapsing_rows(&mut disclosure, |g| {
+                let write_only = caps["audio"]["sidetone_readback"] == false;
+                let hint = if write_only { t("The headset cannot report its current setting. Controls show the last requested value or the initial default.") } else { t("The microphone played back quietly in the headset, so you do not shout.") };
+                if g.switch(t("Hear your own voice"), hint, &mut edit.audio.sidetone) {
+                    let command = profile_call(&serial, "set_sidetone", json!(edit.audio.sidetone), revision);
+                    if write_only {
+                        // Replace a pending level write so turning it off cannot turn it back on.
+                        later.push((format!("sidetone:{serial}"), command));
+                    } else {
+                        send.push(command);
+                    }
+                }
+                let top = caps["audio"]["sidetone_max"].as_f64().unwrap_or(15.0);
+                g.field(t("Level"), "", |ui| {
+                    // This row is laid out right to left; reserve the right edge
+                    // for Apply before the slider takes the remaining width.
+                    if write_only {
+                        let button = if edit.audio.sidetone { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+                        if ui.add(button.small().min_width(68.0).enabled(edit.audio.sidetone)).clicked() {
+                            later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
+                        }
+                    }
+                    ui.add_enabled_ui(edit.audio.sidetone, |ui| {
+                        if widgets::slider_field(ui, ("sidetone", &serial), &mut edit.audio.sidetone_level, 0.0..=top, 1.0, 0, "", 72.0) {
+                            later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
+                        }
+                    });
+                });
+            });
+        }
         // Headsets differ in what they have: a setting one lacks is not in
         // what it reports, and gets no row.
         if audio["microphone_muted"].is_boolean() {
@@ -575,35 +657,6 @@ fn microphone(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, 
                 if widgets::slider_field(ui, ("microphone-volume", &serial), &mut edit.audio.microphone_volume, 0.0..=100.0, 1.0, 0, "%", 72.0) {
                     later.push((format!("microphone-volume:{serial}"), profile_call(&serial, "set_microphone_volume", json!(edit.audio.microphone_volume.round() as i64), revision)));
                 }
-            });
-        }
-        if has_sidetone {
-            let write_only = caps["audio"]["sidetone_readback"] == false;
-            let hint = if write_only { t("The headset cannot report its current setting. Controls show the last requested value or the initial default.") } else { t("The microphone played back quietly in the headset, so you do not shout.") };
-            if g.switch(t("Hear your own voice"), hint, &mut edit.audio.sidetone) {
-                let command = profile_call(&serial, "set_sidetone", json!(edit.audio.sidetone), revision);
-                if write_only {
-                    // Replace a pending level write so turning it off cannot turn it back on.
-                    later.push((format!("sidetone:{serial}"), command));
-                } else {
-                    send.push(command);
-                }
-            }
-            let top = caps["audio"]["sidetone_max"].as_f64().unwrap_or(15.0);
-            g.field(t("Level"), "", |ui| {
-                // This row is laid out right to left; reserve the right edge
-                // for Apply before the slider takes the remaining width.
-                if write_only {
-                    let button = if edit.audio.sidetone { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
-                    if ui.add(button.small().min_width(68.0).enabled(edit.audio.sidetone)).clicked() {
-                        later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
-                    }
-                }
-                ui.add_enabled_ui(edit.audio.sidetone, |ui| {
-                    if widgets::slider_field(ui, ("sidetone", &serial), &mut edit.audio.sidetone_level, 0.0..=top, 1.0, 0, "", 72.0) {
-                        later.push((format!("sidetone:{serial}"), profile_call(&serial, "set_sidetone_level", json!(edit.audio.sidetone_level.round() as i64), revision)));
-                    }
-                });
             });
         }
         if audio["microphone_noise_cancelling"].is_boolean() && g.switch(t("Noise cancelling"), t("Takes background noise out of what the microphone picks up."), &mut edit.audio.noise_cancelling) {

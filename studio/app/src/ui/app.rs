@@ -659,6 +659,11 @@ impl App {
                     }
                 } else {
                     self.device_ui.tab = Tab::from_name(sub);
+                    if let ("sound", Some(&"sidetone-open"), Some(serial)) = (*sub, parts.get(3), self.selected.as_deref()) {
+                        let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, super::audio::sidetone_panel_id(serial), true);
+                        disclosure.set_open(true);
+                        disclosure.store(ctx);
+                    }
                 }
             }
             if ready {
