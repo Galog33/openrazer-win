@@ -254,7 +254,6 @@ pub const ZH: &[(&str, &str)] = &[
     ("What it can do", "支持的功能"),
     ("DPI", "DPI"),
     ("DPI stages", "DPI 档位"),
-    ("Sleep timer", "睡眠定时"),
     ("Game mode", "游戏模式"),
     ("Macro keys", "宏按键"),
     ("Media keys", "媒体键"),

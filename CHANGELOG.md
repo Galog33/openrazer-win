@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Remove the redundant battery and sleep timer chips from About and hide the capability section when no other features are reported.
+
 - Move the microphone test into a collapsible microphone-icon button beside Playback. Collapsing the tool clears its Studio-owned test recording and stops any test playback.
 
 - Put Power first for headsets and replace the long Enhancements lists with compact icon tiles, applied-state indicators and one effect editor with On/Off buttons.

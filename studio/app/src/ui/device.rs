@@ -1179,7 +1179,19 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
 
 fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let caps = snap.details.get(&device.serial).and_then(|d| d.caps.clone()).unwrap_or_default();
-    widgets::columns(ui, 0.55, TWO_COLUMNS, |ui, column| {
+    let features: Vec<&str> = [
+        ("dpi", t("DPI")),
+        ("dpi_stages", t("DPI stages")),
+        ("poll_rate", t("Polling rate")),
+        ("game_mode", t("Game mode")),
+        ("keyswitch_optimization", t("Keyswitch optimization")),
+        ("dedicated_macro_keys", t("Macro keys")),
+        ("custom_frame", t("Per-key lighting")),
+        ("software_effects", t("Live effects")),
+        ("scroll_mode", t("Scroll modes")),
+    ].into_iter().filter_map(|(key, name)| (caps[key] == true).then_some(name)).collect();
+    let zones = caps["zones"].as_object().filter(|z| !z.is_empty());
+    tab_columns(ui, !features.is_empty() || zones.is_some(), 0.55, |ui, column| {
         if column == 0 {
             widgets::group(ui, t("Details"), |g| {
                 if device.images.len() > 1 {
@@ -1238,33 +1250,20 @@ fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
             });
             return;
         }
-        widgets::group(ui, t("What it can do"), |g| {
-            g.custom(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    let flags = [
-                        ("dpi", t("DPI")),
-                        ("dpi_stages", t("DPI stages")),
-                        ("poll_rate", t("Polling rate")),
-                        ("battery", t("Battery")),
-                        ("idle_time", t("Sleep timer")),
-                        ("game_mode", t("Game mode")),
-                        ("keyswitch_optimization", t("Keyswitch optimization")),
-                        ("dedicated_macro_keys", t("Macro keys")),
-                        ("custom_frame", t("Per-key lighting")),
-                        ("software_effects", t("Live effects")),
-                        ("scroll_mode", t("Scroll modes")),
-                    ];
-                    for (key, name) in flags {
-                        if caps[key] == true {
+        if !features.is_empty() {
+            widgets::group(ui, t("What it can do"), |g| {
+                g.custom(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for name in &features {
                             widgets::chip(ui, name);
                         }
-                    }
+                    });
                 });
             });
-        });
+        }
         // A device with no lighting has no heading for it either.
-        if let Some(zones) = caps["zones"].as_object().filter(|z| !z.is_empty()) {
+        if let Some(zones) = zones {
             widgets::group(ui, t("Lighting zones"), |g| {
                 let facts: Vec<(&str, String)> = zones
                     .iter()

@@ -260,7 +260,6 @@ pub const RU: &[(&str, &str)] = &[
     ("What it can do", "Что умеет"),
     ("DPI", "DPI"),
     ("DPI stages", "Ступени DPI"),
-    ("Sleep timer", "Таймер сна"),
     ("Game mode", "Игровой режим"),
     ("Macro keys", "Макроклавиши"),
     ("Media keys", "Медиаклавиши"),
