@@ -849,7 +849,10 @@ impl Worker {
             Command::ClearMicrophoneTest(serial) => {
                 // Automatic cleanup on leaving the panel. A disconnected
                 // receiver has already discarded its in-memory recording.
-                let _ = self.with(|c| c.device(&serial, "set_microphone_test", vec![json!("clear")], None));
+                if self.with(|c| c.device(&serial, "set_microphone_test", vec![json!("clear")], None)).is_ok() {
+                    // Refresh without renewing the foreground recording lease.
+                    self.read_audio(&serial);
+                }
             }
             Command::Call { serial, method, args, zone, then } => {
                 let result = self.with(|c| c.device(&serial, &method, args, zone.as_deref()));

@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Move the microphone test into a collapsible microphone-icon button beside Playback. Collapsing the tool clears its Studio-owned test recording and stops any test playback.
+
 - Put Power first for headsets and replace the long Enhancements lists with compact icon tiles, applied-state indicators and one effect editor with On/Off buttons.
 
 - Remove the Playback and Microphone column headings, dividers and repeated instructions on the Enhancements tab.

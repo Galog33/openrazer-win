@@ -41,7 +41,7 @@ pub const RU: &[(&str, &str)] = &[
     ("Audio profile file is too large", "Файл аудиопрофиля слишком большой"),
     ("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.", "Первый профиль сохраняет текущие параметры звука. Новые профили сохраняют уровни входа и выхода, с ровным эквалайзером и выключенными самопрослушиванием и эффектами. Применённые изменения сохраняются в активном профиле. До десяти профилей."),
     ("Microphone test", "Проверка микрофона"),
-    ("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes.", "Запишите короткий фрагмент и прослушайте его на уменьшенной громкости. Запись хранится в памяти и удаляется через две минуты."),
+    ("Record a short clip and listen at a reduced level. Audio stays in memory and is cleared after two minutes or when the test closes.", "Запишите короткий фрагмент и прослушайте его на уменьшенной громкости. Запись хранится в памяти и удаляется через две минуты или при закрытии проверки."),
     ("Stopping…", "Остановка…"),
     ("Recording", "Запись"),
     ("Playing recording", "Воспроизведение записи"),

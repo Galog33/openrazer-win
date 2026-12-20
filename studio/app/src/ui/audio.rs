@@ -266,6 +266,9 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     let leds = names(&caps["audio"]["dongle_led_modes"]);
     let connected = audio["connected"] == true;
     if !connected {
+        if app.device_ui.microphone_test_owner.as_deref() == Some(&device.serial) {
+            app.clear_microphone_test();
+        }
         let (title, text) = unreachable(&audio);
         widgets::plain_panel(ui, |ui| widgets::empty_state(ui, title, &text, |_| {}));
         receiver(app, ui, device, &audio, &leds);
@@ -277,14 +280,13 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     if caps["audio"]["host_equalizer"].is_object() {
         super::device::tab_columns(ui, true, 0.5, |ui, column| {
             if column == 0 {
-                playback(app, ui, device, &audio);
+                playback(app, ui, device, &audio, &caps);
                 host_equalizer(app, ui, device, &caps, &audio, "playback", true);
                 if caps["audio"]["playback_eq_by_app"] == true {
                     game_equalizer(app, ui, device, &caps, &audio);
                 }
             } else {
                 microphone(app, ui, device, &audio, &caps);
-                microphone_test(app, ui, device, &audio, &caps);
                 host_equalizer(app, ui, device, &caps, &audio, "microphone", true);
             }
         });
@@ -293,11 +295,10 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     }
     super::device::tab_columns(ui, has_equalizer, 0.46, |ui, column| {
         if column == 0 {
-            if caps["audio"]["playback_volume"] == true {
-                playback(app, ui, device, &audio);
+            if caps["audio"]["playback_volume"] == true || caps["audio"]["microphone_test"].is_object() {
+                playback(app, ui, device, &audio, &caps);
             }
             microphone(app, ui, device, &audio, &caps);
-            microphone_test(app, ui, device, &audio, &caps);
             receiver(app, ui, device, &audio, &leds);
         } else if has_equalizer {
             equalizer(app, ui, device, &caps);
@@ -427,7 +428,7 @@ fn game_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
     }
 }
 
-fn microphone_test(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {
+fn microphone_test(app: &mut App, g: &mut widgets::Group<'_>, device: &Device, audio: &Value, caps: &Value, open: bool) {
     let capability = &caps["audio"]["microphone_test"];
     if !capability.is_object() {
         return;
@@ -442,73 +443,71 @@ fn microphone_test(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Va
     let elapsed = state["elapsed_ms"].as_f64().unwrap_or(0.0);
     let maximum = capability["max_seconds"].as_f64().unwrap_or(10.0) * 1000.0;
     let serial = device.serial.clone();
-    if busy {
+    if busy && open {
         let interval = Duration::from_millis(200);
         if app.device_ui.microphone_test_read.is_none_or(|at| at.elapsed() >= interval) {
             app.device_ui.microphone_test_read = Some(Instant::now());
             app.send(Command::ReadMicrophoneTest(serial.clone()));
         }
-        ui.ctx().request_repaint_after(interval);
+        g.ui.ctx().request_repaint_after(interval);
     }
     let mut action = None;
-    widgets::group(ui, t("Microphone test"), |g| {
-        g.intro(t("Record a short clip and listen at a reduced test level. Audio stays in memory and expires after two minutes."));
-        if let Some(error) = state["error"].as_str() {
-            g.custom(|ui| { ui.label(egui::RichText::new(error).color(theme::DANGER)); });
-        }
-        g.custom(|ui| {
-            ui.horizontal(|ui| {
-                if stopping || phase == "clearing" {
-                    widgets::badge(ui, t("Stopping…"), theme::WARN);
-                } else if recording {
-                    widgets::badge(ui, t("Recording"), theme::DANGER);
-                } else if playing {
-                    widgets::badge(ui, t("Playing recording"), ACCENT);
-                } else if duration > 0.0 {
-                    widgets::badge(ui, t("Recording ready"), ACCENT);
-                } else {
-                    ui.label(widgets::dim(t("No recording yet.")));
-                }
-                let shown = if busy { elapsed } else { duration };
-                let limit = if recording || duration == 0.0 { maximum } else { duration };
-                ui.label(format!("{:.1} / {:.1} {}", shown / 1000.0, limit / 1000.0, t("s")));
-            });
-            let limit = if recording || duration == 0.0 { maximum } else { duration };
+    g.intro(t("Record a short clip and listen at a reduced level. Audio stays in memory and is cleared after two minutes or when the test closes."));
+    if let Some(error) = state["error"].as_str() {
+        g.custom(|ui| { ui.label(egui::RichText::new(error).color(theme::DANGER)); });
+    }
+    g.custom(|ui| {
+        ui.horizontal(|ui| {
+            if stopping || phase == "clearing" {
+                widgets::badge(ui, t("Stopping…"), theme::WARN);
+            } else if recording {
+                widgets::badge(ui, t("Recording"), theme::DANGER);
+            } else if playing {
+                widgets::badge(ui, t("Playing recording"), ACCENT);
+            } else if duration > 0.0 {
+                widgets::badge(ui, t("Recording ready"), ACCENT);
+            } else {
+                ui.label(widgets::dim(t("No recording yet.")));
+            }
             let shown = if busy { elapsed } else { duration };
-            ui.add(egui::ProgressBar::new((shown / limit.max(1.0)).clamp(0.0, 1.0) as f32)
-                .desired_height(8.0).fill(if recording { theme::DANGER } else { ACCENT }));
+            let limit = if recording || duration == 0.0 { maximum } else { duration };
+            ui.label(format!("{:.1} / {:.1} {}", shown / 1000.0, limit / 1000.0, t("s")));
         });
-        if recording || duration > 0.0 {
-            g.field(if recording { t("Microphone level") } else { t("Recording peak") }, "", |ui| {
-                let peak = state["peak"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
-                ui.label(format!("{peak:.0}%"));
-                ui.add(egui::ProgressBar::new((peak / 100.0) as f32).desired_width(100.0)
-                    .desired_height(8.0).fill(if peak >= 100.0 { theme::DANGER } else { ACCENT }));
-            });
-        }
-        g.custom(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                if recording {
-                    if ui.add(Button::danger(t("Stop recording")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
-                        action = Some("stop");
-                    }
-                } else if ui.add(Button::primary(t("Record")).icon(icon::RECORD).small().enabled(!busy)).clicked() {
-                    action = Some("record");
+        let limit = if recording || duration == 0.0 { maximum } else { duration };
+        let shown = if busy { elapsed } else { duration };
+        ui.add(egui::ProgressBar::new((shown / limit.max(1.0)).clamp(0.0, 1.0) as f32)
+            .desired_height(8.0).fill(if recording { theme::DANGER } else { ACCENT }));
+    });
+    if recording || duration > 0.0 {
+        g.field(if recording { t("Microphone level") } else { t("Recording peak") }, "", |ui| {
+            let peak = state["peak"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+            ui.label(format!("{peak:.0}%"));
+            ui.add(egui::ProgressBar::new((peak / 100.0) as f32).desired_width(100.0)
+                .desired_height(8.0).fill(if peak >= 100.0 { theme::DANGER } else { ACCENT }));
+        });
+    }
+    g.custom(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if recording {
+                if ui.add(Button::danger(t("Stop recording")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
+                    action = Some("stop");
                 }
-                if playing {
-                    if ui.add(Button::secondary(t("Stop playback")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
-                        action = Some("stop");
-                    }
-                } else if ui.add(Button::secondary(t("Play recording")).icon(icon::PLAY).small().enabled(!busy && duration > 0.0)).clicked() {
-                    action = Some("play");
+            } else if ui.add(Button::primary(t("Record")).icon(icon::RECORD).small().enabled(!busy)).clicked() {
+                action = Some("record");
+            }
+            if playing {
+                if ui.add(Button::secondary(t("Stop playback")).icon(icon::STOP).small().enabled(!stopping)).clicked() {
+                    action = Some("stop");
                 }
-                if ui.add(Button::ghost(t("Clear")).icon(icon::CLEAR).small().enabled(!stopping && (busy || duration > 0.0))).clicked() {
-                    action = Some("clear");
-                }
-            });
+            } else if ui.add(Button::secondary(t("Play recording")).icon(icon::PLAY).small().enabled(!busy && duration > 0.0)).clicked() {
+                action = Some("play");
+            }
+            if ui.add(Button::ghost(t("Clear")).icon(icon::CLEAR).small().enabled(!stopping && (busy || duration > 0.0))).clicked() {
+                action = Some("clear");
+            }
         });
     });
-    if let Some(action) = action {
+    if let Some(action) = action.filter(|_| open) {
         if matches!(action, "record" | "play") {
             app.device_ui.microphone_test_owner = Some(serial.clone());
         } else if action == "clear" {
@@ -681,34 +680,88 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
     }
 }
 
-fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value) {
+pub fn microphone_test_panel_id(serial: &str) -> egui::Id {
+    egui::Id::new(("microphone-test-panel", serial))
+}
+
+/// Unlike the sidetone status tab, this is a temporary recording tool.
+/// Blue indicates the open panel, and red is reserved for an actual recording.
+fn microphone_test_tab(ui: &mut egui::Ui, open: bool, recording: bool) -> egui::Response {
+    let title = t("Microphone test");
+    let label = widgets::galley(ui, title, theme::body(13.5), theme::TEXT, 0.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(label.size().x + 55.0, theme::CONTROL_H_SM), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, title));
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered() || response.has_focus();
+        let symbol = if recording { theme::DANGER } else if open { theme::INFO } else { theme::TEXT_DIM };
+        let fill = if hovered { theme::SURFACE_HOVER } else { theme::SURFACE_HI };
+        let edge = if recording { theme::DANGER } else if open { theme::INFO.gamma_multiply(0.7) }
+            else if hovered { theme::BORDER_HOVER } else { theme::BORDER_HI };
+        let painter = ui.painter();
+        painter.rect(rect, egui::CornerRadius::same(14), fill, egui::Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside);
+        painter.text(rect.left_center() + egui::vec2(16.0, 0.0), egui::Align2::CENTER_CENTER,
+            icon::MICROPHONE, theme::icon_font(15.0), symbol);
+        painter.galley(rect.left_center() + egui::vec2(30.0, -label.size().y / 2.0), label, theme::TEXT);
+        let arrow = rect.right_center() - egui::vec2(13.0, 0.0);
+        let direction = if open { -1.0 } else { 1.0 };
+        painter.add(egui::Shape::line(vec![
+            arrow + egui::vec2(-3.5, -2.0 * direction),
+            arrow + egui::vec2(0.0, 1.5 * direction),
+            arrow + egui::vec2(3.5, -2.0 * direction),
+        ], egui::Stroke::new(1.3_f32, symbol)));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn playback(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Value, caps: &Value) {
     let serial = device.serial.clone();
-    let edit = app.edits.entry(serial.clone()).or_default();
-    let revision = edit.audio_profile_revision;
-    let mut changed = false;
+    let has_test = caps["audio"]["microphone_test"].is_object();
+    let has_playback = caps["audio"]["playback_volume"] == true || caps["audio"]["host_equalizer"].is_object();
+    let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), microphone_test_panel_id(&serial), false);
+    let open = Cell::new(disclosure.is_open());
+    let mut level_change = None;
     let mut settings = None;
-    widgets::group(ui, t("Playback"), |g| {
-        if audio["playback_volume"].is_number() {
-            g.field(t("Output volume"), t("Adjusts the headset's Windows output volume."), |ui| {
-                changed = widgets::slider_field(ui, ("playback-volume", &serial), &mut edit.audio.playback_volume, 0.0..=100.0, 1.0, 0, "%", 72.0);
-            });
-        } else {
-            g.intro(t("Not reported yet."));
+    widgets::inline_headed_group(ui, t("Playback"), |ui| {
+        let recording = audio["microphone_test"]["state"] == "recording";
+        if has_test && microphone_test_tab(ui, open.get(), recording).clicked() {
+            open.set(!open.get());
         }
-        if cfg!(windows) {
-            g.field(t("Windows audio"), "", |ui| {
-                if ui.add(Button::secondary(t("Sound settings")).small()).clicked() {
-                    settings = Some(false);
+    }, |g| {
+        if has_test {
+            disclosure.set_open(open.get());
+            if !open.get() && app.device_ui.microphone_test_owner.as_deref() == Some(&serial) {
+                // A collapsed recording tool must not keep recording or playing in the background.
+                app.clear_microphone_test();
+            }
+            g.collapsing_rows(&mut disclosure, |g| microphone_test(app, g, device, audio, caps, open.get()));
+        }
+        if has_playback {
+            let edit = app.edits.entry(serial.clone()).or_default();
+            if audio["playback_volume"].is_number() {
+                let mut changed = false;
+                g.field(t("Output volume"), t("Adjusts the headset's Windows output volume."), |ui| {
+                    changed = widgets::slider_field(ui, ("playback-volume", &serial), &mut edit.audio.playback_volume, 0.0..=100.0, 1.0, 0, "%", 72.0);
+                });
+                if changed {
+                    level_change = Some((edit.audio.playback_volume.round() as i64, edit.audio_profile_revision));
+                    edit.touch();
                 }
-                if ui.add(Button::secondary(t("Volume mixer")).small()).clicked() {
-                    settings = Some(true);
-                }
-            });
+            } else {
+                g.intro(t("Not reported yet."));
+            }
+            if cfg!(windows) {
+                g.field(t("Windows audio"), "", |ui| {
+                    if ui.add(Button::secondary(t("Sound settings")).small()).clicked() {
+                        settings = Some(false);
+                    }
+                    if ui.add(Button::secondary(t("Volume mixer")).small()).clicked() {
+                        settings = Some(true);
+                    }
+                });
+            }
         }
     });
-    if changed {
-        let level = edit.audio.playback_volume.round() as i64;
-        edit.touch();
+    if let Some((level, revision)) = level_change {
         app.debounce(format!("playback-volume:{serial}"), profile_call(&serial, "set_playback_volume", json!(level), revision), 250);
     }
     if settings.is_some_and(|mixer| !crate::shell::open_audio_settings(mixer)) {

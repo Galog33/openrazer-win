@@ -254,7 +254,7 @@ impl App {
         }
     }
 
-    fn clear_microphone_test(&mut self) {
+    pub(super) fn clear_microphone_test(&mut self) {
         if let Some(serial) = self.device_ui.microphone_test_owner.take() {
             self.send(Command::ClearMicrophoneTest(serial));
         }
@@ -664,10 +664,17 @@ impl App {
                     }
                 } else {
                     self.device_ui.tab = Tab::from_name(sub);
-                    if let ("sound", Some(&"sidetone-open"), Some(serial)) = (*sub, parts.get(3), self.selected.as_deref()) {
-                        let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, super::audio::sidetone_panel_id(serial), true);
-                        disclosure.set_open(true);
-                        disclosure.store(ctx);
+                    if let ("sound", Some(section), Some(serial)) = (*sub, parts.get(3), self.selected.as_deref()) {
+                        let id = match *section {
+                            "sidetone-open" => Some(super::audio::sidetone_panel_id(serial)),
+                            "microphone-test-open" => Some(super::audio::microphone_test_panel_id(serial)),
+                            _ => None,
+                        };
+                        if let Some(id) = id {
+                            let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, id, true);
+                            disclosure.set_open(true);
+                            disclosure.store(ctx);
+                        }
                     }
                 }
             }
