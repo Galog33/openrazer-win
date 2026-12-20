@@ -17,6 +17,7 @@ const TILE_MIN: f32 = 320.0;
 const STAGE_HEIGHT: f32 = 172.0;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    super::audio::poll_home_quick_eq(app, ui, snap);
     let count = snap.devices.len();
     let subtitle = if count == 0 { String::new() } else { tf("{} device(s) connected", &[&count]) };
     widgets::page_header(ui, t("Home"), &subtitle, |ui| {
@@ -33,6 +34,10 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     });
     scroll(ui, "home", |ui| {
         notices(app, ui, snap);
+        if snap.devices.is_empty() && !snap.receiver_required.is_empty() {
+            // The charging-interface notice already tells the user what to connect.
+            return;
+        }
         if snap.devices.is_empty() && still_starting(snap) {
             // The daemon answers before it has looked: "none found, close
             // Synapse" would be an accusation made before the search began.
@@ -107,6 +112,11 @@ fn notices(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         widgets::banner(ui, theme::INFO, icon::INFO, t("Some Razer devices are not supported yet"), &names.join(", "), |ui| {
             widgets::link_button(ui, t("Ask for one to be added"), &format!("{}/issues/new?template=device-not-detected.md", openrazer_studio_core::install::REPOSITORY));
         });
+    }
+    if !snap.receiver_required.is_empty() {
+        let names: Vec<String> = snap.receiver_required.iter().map(|(pid, name)| format!("{name} (1532:{pid:04X})")).collect();
+        let body = format!("{}\n{}", names.join(", "), t("Connect the headset's wireless receiver to adjust its settings while charging."));
+        widgets::banner(ui, theme::INFO, icon::INFO, t("Wireless receiver required"), &body, |_| {});
     }
     if !snap.unreachable.is_empty() {
         let names: Vec<String> = snap.unreachable.iter().map(|(pid, name)| format!("{name} (1532:{pid:04X})")).collect();
@@ -215,10 +225,17 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
             ui.spacing_mut().item_spacing.y = 0.0;
             // -- the device itself, in its own light: click to open it -------------------
             let mut open = false;
+            // An unlit headset has no lighting preview to draw. Its actual
+            // product photo remains recognizable on the lighter stage.
+            let headset_photo = app.picture(device).is_some() && caps.as_ref().is_some_and(|caps| {
+                caps["audio"].is_object() && caps["zones"].as_object().is_none_or(|zones| zones.is_empty())
+            });
             Frame::new().inner_margin(Margin { left: 8, right: 8, top: 8, bottom: 0 }).show(ui, |ui| {
-                super::app::stage_frame().show(ui, |ui| {
+                let frame = super::app::stage_frame();
+                let frame = if headset_photo { frame.fill(theme::SURFACE_HI) } else { frame };
+                frame.show(ui, |ui| {
                     let stage = vec2(ui.available_width(), STAGE_HEIGHT);
-                    let art = caps.as_ref().and_then(|caps| super::canvas::art_for(app, ui.ctx(), device, caps));
+                    let art = caps.as_ref().filter(|_| !headset_photo).and_then(|caps| super::canvas::art_for(app, ui.ctx(), device, caps));
                     open = match (art, caps.as_ref()) {
                         (Some(art), Some(caps)) => {
                             let time = app.time();
@@ -232,7 +249,7 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                         }
                         _ => {
                             let (rect, response) = ui.allocate_exact_size(stage, Sense::click());
-                            draw_picture(app, ui, device, rect.shrink(24.0));
+                            draw_picture(app, ui, device, rect.shrink(if headset_photo { 8.0 } else { 24.0 }));
                             response.clicked()
                         }
                     };
@@ -291,14 +308,25 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let half = ((ui.available_width() - 8.0) / 2.0).floor();
                     let has_lights = caps.as_ref().and_then(|c| c["zones"].as_object()).is_some_and(|z| !z.is_empty());
-                    if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
+                    let quick_eq = caps.as_ref().is_some_and(super::audio::has_quick_eq);
+                    if let Some(caps) = caps.as_ref().filter(|_| quick_eq) {
+                        let (lamp, status) = match super::audio::quick_eq_active(detail.audio.as_ref()) {
+                            Some(true) => (ACCENT, t("On")),
+                            Some(false) => (theme::DANGER, t("Off")),
+                            None => (TEXT_FAINT, t("Unavailable")),
+                        };
+                        let trigger = ui.add(Button::secondary(t("Quick-EQ")).icon(icon::CHEVRON_DOWN).indicator(lamp))
+                            .on_hover_text(status);
+                        super::audio::quick_eq_popup(app, ui, device, caps, detail.audio.as_ref(), &trigger);
+                    } else if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
                         if ui.add(Button::secondary(t("Sound")).icon(icon::MUSIC).width(half)).clicked() {
                             app.open_device(&serial, Some(Tab::Sound));
                         }
                     } else if ui.add(Button::secondary(t("Lighting")).icon(icon::LIGHTING).width(half).enabled(has_lights)).clicked() {
                         app.open_device(&serial, Some(Tab::Lighting));
                     }
-                    if ui.add(Button::secondary(t("All settings")).icon(icon::SETTINGS).width(half)).clicked() {
+                    let settings_width = if quick_eq { ui.available_width() } else { half };
+                    if ui.add(Button::secondary(t("All settings")).icon(icon::SETTINGS).width(settings_width)).clicked() {
                         app.open_device(&serial, None);
                     }
                 });

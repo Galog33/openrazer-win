@@ -226,6 +226,11 @@ impl App {
         self.updates.set_enabled(self.settings.check_updates);
     }
 
+    pub fn rename_audio_profile(&mut self, serial: &str, name: &str, new_name: String) {
+        self.flush_device(serial);
+        self.send(Command::ProfileRename { serial: serial.into(), name: name.into(), new_name, rules: self.rules.clone() });
+    }
+
     /// Seconds since the window opened, for animations.
     pub fn time(&self) -> f32 {
         self.started.elapsed().as_secs_f32()
@@ -246,6 +251,12 @@ impl App {
             self.selected = Some(serial.to_string());
             // Re-read what may have changed on the device itself.
             self.send(Command::LoadDevice(serial.to_string()));
+        }
+    }
+
+    pub(super) fn clear_microphone_test(&mut self) {
+        if let Some(serial) = self.device_ui.microphone_test_owner.take() {
+            self.send(Command::ClearMicrophoneTest(serial));
         }
     }
 
@@ -319,6 +330,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.settings.close_to_tray && self.tray_ok && self.capture.is_none() {
+            self.clear_microphone_test();
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             shell::hide();
         }
@@ -343,6 +355,7 @@ impl eframe::App for App {
         // that animates would otherwise keep asking for frames (issue #28).
         // Restoring the window brings a frame of its own.
         if self.hide_frames == 0 && self.capture.is_none() && ctx.input(|i| i.viewport().minimized == Some(true)) {
+            self.clear_microphone_test();
             return;
         }
         if let Some(version) = self.updates.just_updated() {
@@ -359,12 +372,30 @@ impl eframe::App for App {
             ui.set_max_width(ui.available_width().min(1480.0));
             self.page(ui, &snap)
         });
+        if self.page != Page::Device || self.device_ui.tab != Tab::Sound
+            || self.device_ui.microphone_test_owner.as_deref() != self.selected.as_deref() {
+            self.clear_microphone_test();
+        }
 
+        // A Home popup must not reopen when returning from another page.
+        if self.device_ui.quick_eq.as_ref().is_some_and(|serial| {
+            self.page != Page::Home || !snap.devices.iter().any(|device| &device.serial == serial)
+                || !snap.details.get(serial).and_then(|detail| detail.caps.as_ref()).is_some_and(super::audio::has_quick_eq)
+        }) {
+            if let Some(serial) = self.device_ui.quick_eq.take() {
+                ctx.memory_mut(|memory| {
+                    if memory.is_popup_open(super::audio::quick_eq_popup_id(&serial)) {
+                        memory.close_popup();
+                    }
+                });
+            }
+        }
         self.toast_area(ctx, &snap);
         self.capture(ctx, &snap);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.clear_microphone_test();
         drop(TRAY.lock().unwrap().take());
     }
 }
@@ -372,6 +403,15 @@ impl eframe::App for App {
 impl App {
     /// Keep the selection pointing at something that exists, and edits current.
     fn sync(&mut self, snap: &Snapshot) {
+        let rename = self.shared.lock().unwrap().profile_rename.take();
+        if let Some(result) = rename {
+            if let Some(new_name) = &result.new_name {
+                // The worker has already persisted the corresponding shared
+                // rules. Update the UI's copy without losing other settings.
+                self.settings.rename_profile_links(&result.serial, &result.old_name, new_name);
+            }
+            self.device_ui.profile_rename_finished(&result);
+        }
         if self.selected.as_ref().is_none_or(|s| !snap.devices.iter().any(|d| &d.serial == s)) {
             self.selected = snap.devices.first().map(|d| d.serial.clone());
         }
@@ -467,6 +507,9 @@ impl App {
         let mut line = kind_label(&device.kind).to_string();
         if let Some(level) = detail.and_then(|d| d.battery) {
             line = format!("{line} · {level:.0}%");
+        }
+        if detail.is_some_and(|d| d.charging == Some(true)) {
+            line.push_str(" ⚡");
         }
         let sub = widgets::galley_fit(ui, &line, theme::body(11.5), TEXT_FAINT, width);
         painter.galley(pos2(x, rect.center().y + 1.0), sub, TEXT_FAINT);
@@ -579,7 +622,9 @@ impl App {
             DaemonState::Running(info) => !snap.devices.is_empty() || info["state"] == "ready",
             _ => snap.start_error.is_some(),
         };
-        let ready = settled && !snap.busy && started.elapsed() > Duration::from_secs(6);
+        let game_capture = spec.split(':').nth(2) == Some("games");
+        let ready = settled && !snap.busy && started.elapsed() > Duration::from_secs(6)
+            && (!game_capture || self.device_ui.library.scan_finished());
         if !requested {
             let parts: Vec<&str> = spec.split(':').collect();
             let page = match parts.first().copied().unwrap_or("home") {
@@ -591,6 +636,13 @@ impl App {
                 _ => Page::Home,
             };
             self.page = page;
+            if page == Page::Home && parts.get(1) == Some(&"quick-eq") {
+                if let Some(device) = snap.devices.iter().find(|device| {
+                    snap.details.get(&device.serial).and_then(|detail| detail.caps.as_ref()).is_some_and(super::audio::has_quick_eq)
+                }) {
+                    ctx.memory_mut(|memory| memory.open_popup(super::audio::quick_eq_popup_id(&device.serial)));
+                }
+            }
             if let (Page::Updates, Some(state)) = (page, parts.get(1)) {
                 self.updates.pretend(state);
             }
@@ -613,7 +665,33 @@ impl App {
                 self.device_ui.tab = Tab::Lighting;
                 self.lighting.studio = parts.get(2) == Some(&"studio");
             } else if let (Page::Device, Some(sub)) = (page, parts.get(2)) {
-                self.device_ui.tab = Tab::from_name(sub);
+                if *sub == "games" {
+                    self.device_ui.tab = Tab::Sound;
+                    if !self.device_ui.eq_library_open {
+                        self.device_ui.eq_library_open = true;
+                        self.device_ui.library.open(ctx);
+                    }
+                    if let Some(query) = parts.get(3) {
+                        if self.device_ui.library.preview_selection(query) {
+                            ctx.request_repaint();
+                            return;
+                        }
+                    }
+                } else {
+                    self.device_ui.tab = Tab::from_name(sub);
+                    if let ("sound", Some(section), Some(serial)) = (*sub, parts.get(3), self.selected.as_deref()) {
+                        let id = match *section {
+                            "sidetone-open" => Some(super::audio::sidetone_panel_id(serial)),
+                            "microphone-test-open" => Some(super::audio::microphone_test_panel_id(serial)),
+                            _ => None,
+                        };
+                        if let Some(id) = id {
+                            let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, id, true);
+                            disclosure.set_open(true);
+                            disclosure.store(ctx);
+                        }
+                    }
+                }
             }
             if ready {
                 if let Some(capture) = self.capture.as_mut() {

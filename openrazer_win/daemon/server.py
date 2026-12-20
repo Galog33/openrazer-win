@@ -12,16 +12,19 @@ import socketserver
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from typing import Any, Callable, Optional
 
 from .._version import __version__
 from ..core.device import DeviceError, RazerDevice
+from ..core.blackshark_2020 import AUDIO_PROFILE_WRITES, AudioProfileRollbackError, validate_audio_profile
+from ..hid.base import HidError
 from ..core.manager import DeviceManager
 from ..core.persistence import Persistence
 from ..chroma import PORT as CHROMA_PORT
 from ..chroma import ChromaBridge, ChromaServer
 from ..core.profiles import (
-    ProfileError, ProfileStore, apply_profile, capture_current, default_state, snapshot,
+    ProfileError, ProfileStore, apply_profile, capture_current, clean_name, default_state, snapshot,
 )
 from ..devices.recipes import NotSupported, RecipeError
 from ..effects.engine import EffectEngine, zone_order
@@ -36,6 +39,10 @@ from .protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _audio_profile_applies(device):
+    return bool((device.capabilities().get('audio') or {}).get('profiles'))
 
 #: How often to rescan the HID bus for plug/unplug events.
 HOTPLUG_INTERVAL = 3.0
@@ -84,7 +91,10 @@ DEVICE_METHODS = {
     'get_battery_level', 'is_charging', 'get_idle_time', 'set_idle_time',
     'get_low_battery_threshold', 'set_low_battery_threshold',
     # sound
-    'get_audio', 'get_microphone_muted', 'set_sidetone', 'set_sidetone_level',
+    'get_audio', 'get_microphone_muted', 'set_microphone_volume', 'set_playback_volume', 'set_sidetone', 'set_sidetone_level',
+    'set_host_equalizer',
+    'set_host_enhancement',
+    'get_microphone_test', 'set_microphone_test', 'set_playback_eq_override',
     'set_equalizer', 'set_equalizer_preset', 'set_equalizer_bands',
     'set_do_not_disturb', 'set_dongle_led',
     'set_microphone_noise_cancelling', 'set_power_saving', 'get_trace',
@@ -308,6 +318,10 @@ class DaemonService:
 
     def poll_hotplug(self, force_bluetooth: bool = False) -> None:
         before = self.manager.devices
+        for device in before:
+            expire = getattr(device, 'expire_playback_eq', None)
+            if expire is not None:
+                expire()
         known = {device.serial for device in before}
         self.manager.scan(force_bluetooth=force_bluetooth)
         current = self.manager.devices
@@ -586,10 +600,13 @@ class DaemonService:
 
     def rpc_unsupported(self) -> list:
         """Razer hardware attached but not served.  A row with ``reason: 'windows'``
-        is a known device Windows gives no way to set up; the rest are unknown."""
+        is a known device Windows gives no way to set up; ``receiver`` identifies
+        a charging interface that needs its wireless receiver."""
         rows = [{'pid': pid, 'product': name} for pid, name in self.manager.unsupported]
         rows.extend({'pid': pid, 'product': name, 'reason': 'windows'}
                     for pid, name in getattr(self.manager, 'unreachable', ()))
+        rows.extend({'pid': pid, 'product': name, 'reason': 'receiver'}
+                    for pid, name in getattr(self.manager, 'receiver_required', ()))
         return rows
 
     def rpc_rescan(self) -> list:
@@ -610,6 +627,8 @@ class DaemonService:
             raise RpcError(METHOD_NOT_FOUND, 'unknown method: {0}'.format(method))
         args = list(args or [])
         kwargs = dict(kwargs or {})
+        if method in AUDIO_PROFILE_WRITES and _audio_profile_applies(device):
+            return self._audio_profile_call(device, target, method, args, kwargs)
         zone = kwargs.get('zone', 'backlight')
         if (self.effects is not None and method in ZONE_CALLS and self.effects.drawing(device)
                 and zone in zone_order(device)):
@@ -646,9 +665,39 @@ class DaemonService:
             # The DPI the mouse has now: a report that only repeats it, as
             # after a wake, is no button press.
             self.osd.dpi_read(device.serial, result)
+        if method in ('get_microphone_test', 'set_microphone_test', 'set_playback_eq_override'):
+            # Temporary microphone tests and game EQ leases are independent
+            # of the persistent profile and are frequently renewed.
+            return result
         self.persistence.save()
-        self._keep_in_profile(device)
+        if not _audio_profile_applies(device):
+            self._keep_in_profile(device)
         return result
+
+    def _audio_profile_call(self, device, target, method, args, kwargs):
+        # A successful audio write and its corresponding profile update
+        # finish under the same lock as profile switching.
+        with self._lock:
+            try:
+                result = target(*args, **kwargs)
+            except NotSupported as error:
+                raise RpcError(NOT_SUPPORTED, str(error)) from error
+            except (DeviceError, RecipeError) as error:
+                raise RpcError(DEVICE_ERROR, str(error)) from error
+            except (TypeError, ValueError) as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            self.persistence.save()
+            active = self.profiles.active(device.serial)
+            if active is not None:
+                try:
+                    saved = self.profiles.get(device.serial, active)
+                    patch = (device.audio_profile_snapshot() if saved.get('audio') is None
+                             else device.audio_profile_patch(method, args, kwargs))
+                    self.profiles.update_audio_active(device.serial, patch)
+                except (DeviceError, ProfileError) as error:
+                    raise RpcError(DEVICE_ERROR, 'Audio setting applied but the profile could not be updated: '
+                                   + str(error)) from error
+            return result
 
     def rpc_effect(self, serial: str, effect: str, options=None) -> dict:
         if self.effects is None:
@@ -768,6 +817,8 @@ class DaemonService:
     # -- profiles ----------------------------------------------------------
     def _snapshot(self, device, new: bool = False) -> dict:
         """What `device` has now, for a profile -- or, `new`, what a new one starts from."""
+        if _audio_profile_applies(device):
+            return {'device': {}, 'zones': {}, 'audio': device.audio_profile_snapshot(new=new)}
         state = default_state(device, self.persistence) if new else snapshot(device, self.persistence)
         if _snaptap_applies(device):
             from ..keys.snaptap import DEFAULT_PAIRS
@@ -826,16 +877,48 @@ class DaemonService:
 
     def rpc_profile_save(self, serial: str, name: str) -> dict:
         device = self._device(serial)
-        capture_current(device, self.persistence)
-        try:
-            entry = self.profiles.put(
-                device.serial, name, self._snapshot(device), activate=True)
-        except ProfileError as error:
-            raise RpcError(INVALID_PARAMS, str(error)) from error
+        with self._lock if _audio_profile_applies(device) else nullcontext():
+            capture_current(device, self.persistence)
+            try:
+                entry = self.profiles.put(
+                    device.serial, name, self._snapshot(device), activate=True)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            except DeviceError as error:
+                raise RpcError(DEVICE_ERROR, str(error)) from error
         return {'name': entry['name'], 'saved': entry['saved']}
 
     def _switch(self, device, profile: dict) -> None:
         """Put `profile` on `device` and make it the one the device follows."""
+        if _audio_profile_applies(device):
+            with self._lock:
+                try:
+                    active = self.profiles.active(device.serial)
+                    # Windows endpoint controls can change outside Studio.
+                    # Keep the audio state of the profile being left.
+                    if active is not None and active.casefold() != profile['name'].casefold():
+                        self.profiles.update_audio_active(device.serial, device.audio_profile_snapshot())
+                    audio = profile.get('audio')
+                    legacy = audio is None
+                    if legacy:
+                        audio = device.audio_profile_snapshot()
+                        sidetone = (profile.get('device') or {}).get('sidetone_2020')
+                        if sidetone is not None:
+                            audio['sidetone'] = sidetone
+                    device.apply_audio_profile(audio)
+                    if legacy:
+                        self.profiles.put(device.serial, profile['name'], dict(profile, audio=audio), activate=True)
+                    else:
+                        self.profiles.activate(device.serial, profile['name'])
+                except AudioProfileRollbackError as error:
+                    # Neither profile can truthfully be called active now.
+                    self.profiles.deactivate(device.serial)
+                    raise RpcError(DEVICE_ERROR, str(error)) from error
+                except (DeviceError, ProfileError) as error:
+                    raise RpcError(DEVICE_ERROR, str(error)) from error
+                finally:
+                    self.persistence.save()
+            return
         # A profile may carry a DPI, which the mouse then reports as changed.
         self.osd.host_wrote(device.serial)
         with self._lock:
@@ -866,11 +949,12 @@ class DaemonService:
 
     def rpc_profile_load(self, serial: str, name: str) -> dict:
         device = self._device(serial)
-        try:
-            profile = self.profiles.get(device.serial, name)
-        except ProfileError as error:
-            raise RpcError(INVALID_PARAMS, str(error)) from error
-        self._switch(device, profile)
+        with self._lock if _audio_profile_applies(device) else nullcontext():
+            try:
+                profile = self.profiles.get(device.serial, name)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            self._switch(device, profile)
         return {'name': profile['name']}
 
     def rpc_profile_create(self, serial: str, name: str, source: Optional[str] = None) -> dict:
@@ -882,25 +966,82 @@ class DaemonService:
         on its settings are in the profile being left, and a new one is new.
         """
         device = self._device(serial)
-        capture_current(device, self.persistence)
-        try:
-            if source is not None:
-                state = self.profiles.get(device.serial, source)
-            else:
-                state = self._snapshot(
-                    device, new=self.profiles.active(device.serial) is not None)
-            entry = self.profiles.put(device.serial, name, state, replace=False)
-        except ProfileError as error:
-            raise RpcError(INVALID_PARAMS, str(error)) from error
-        self._switch(device, entry)
+        with self._lock if _audio_profile_applies(device) else nullcontext():
+            capture_current(device, self.persistence)
+            try:
+                if source is not None:
+                    active = self.profiles.active(device.serial)
+                    if (_audio_profile_applies(device) and active is not None
+                            and active.casefold() == clean_name(source).casefold()):
+                        self.profiles.update_audio_active(device.serial, device.audio_profile_snapshot())
+                    state = self.profiles.get(device.serial, source)
+                else:
+                    state = self._snapshot(
+                        device, new=self.profiles.active(device.serial) is not None)
+                entry = self.profiles.put(device.serial, name, state, replace=False)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            except DeviceError as error:
+                raise RpcError(DEVICE_ERROR, str(error)) from error
+            self._switch(device, entry)
         return {'name': entry['name'], 'saved': entry['saved']}
+
+    def rpc_profile_rename(self, serial: str, name: str, new_name: str) -> dict:
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        with self._lock:
+            try:
+                return self.profiles.rename(device.serial, name, new_name)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+
+    def rpc_profile_export(self, serial: str, name: str) -> dict:
+        """Export only portable audio settings, with no machine-specific data."""
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        with self._lock:
+            try:
+                profile = self.profiles.get(device.serial, name)
+                if profile.get('audio') is None:
+                    raise ProfileError('apply the legacy profile before exporting it')
+                audio = validate_audio_profile(profile['audio'])
+                if 'sidetone' not in audio:
+                    raise ProfileError('apply the legacy profile before exporting it')
+            except (ProfileError, HidError) as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
+            return {'format': 'openrazer-audio-profile', 'version': 1,
+                    'device': device.capabilities()['protocol'], 'name': profile['name'], 'audio': audio}
+
+    def rpc_profile_import(self, serial: str, document: dict) -> dict:
+        """Validate settings from a local file; importing never applies them."""
+        device = self._device(serial)
+        if not _audio_profile_applies(device):
+            raise RpcError(NOT_SUPPORTED, 'this device has no audio profiles')
+        if (not isinstance(document, dict)
+                or set(document) != {'format', 'version', 'device', 'name', 'audio'}
+                or document['format'] != 'openrazer-audio-profile'
+                or type(document['version']) is not int or document['version'] != 1
+                or document['device'] != device.capabilities()['protocol']
+                or not isinstance(document['name'], str)):
+            raise RpcError(INVALID_PARAMS, 'unsupported or invalid OpenRazer audio profile file')
+        with self._lock:
+            try:
+                audio = validate_audio_profile(document['audio'])
+                if 'sidetone' not in audio:
+                    raise ProfileError('the audio profile is missing its sidetone setting')
+                return self.profiles.import_audio(device.serial, document['name'], audio)
+            except (ProfileError, HidError) as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
 
     def rpc_profile_delete(self, serial: str, name: str) -> dict:
         device = self._device(serial)
-        try:
-            self.profiles.delete(device.serial, name)
-        except ProfileError as error:
-            raise RpcError(INVALID_PARAMS, str(error)) from error
+        with self._lock if _audio_profile_applies(device) else nullcontext():
+            try:
+                self.profiles.delete(device.serial, name)
+            except ProfileError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from error
         return {'name': name}
 
 
@@ -1016,6 +1157,9 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'profile.load': service.rpc_profile_load,
             'profile.create': service.rpc_profile_create,
             'profile.delete': service.rpc_profile_delete,
+            'profile.rename': service.rpc_profile_rename,
+            'profile.export': service.rpc_profile_export,
+            'profile.import': service.rpc_profile_import,
             'keys.status': service.rpc_keys_status,
             'keys.presses': service.rpc_keys_presses,
             'osd.events': service.rpc_osd_events,

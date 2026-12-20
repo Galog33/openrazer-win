@@ -44,10 +44,10 @@ pub fn entries(snap: &Snapshot) -> Vec<Entry> {
         // 0% is a device that doesn't answer, and has never been seen to.
         let level = detail.battery.filter(|level| *level > 0.0);
         let live = level.is_some() && detail.battery_seen.is_none();
-        let entry = Entry { key, name: title(device, snap), level, live, charging: live && detail.charging == Some(true), seen: detail.battery_seen };
+        let entry = Entry { key, name: title(device, snap), level, live, charging: detail.charging == Some(true), seen: detail.battery_seen };
         // One mouse on its cable and on its receiver: the one that answers.
         match entries.iter_mut().find(|e| e.key == entry.key) {
-            Some(twin) if live && !twin.live => *twin = entry,
+            Some(twin) if !twin.live && (live || entry.charging && !twin.charging) => *twin = entry,
             Some(_) => {}
             None => entries.push(entry),
         }
@@ -71,9 +71,16 @@ pub fn name<'a>(settings: &'a Settings, entry: &'a Entry) -> &'a str {
 }
 
 /// The tray's line for `entry`: its name and level, and whether it is charging
-/// or not here.  None while it has no level.
+/// or not here. A charger can be detected without a current percentage.
 fn line(settings: &Settings, entry: &Entry) -> Option<String> {
-    let (name, level) = (name(settings, entry), entry.level?);
+    let name = name(settings, entry);
+    if entry.charging && !entry.live {
+        return Some(match (entry.level, entry.seen) {
+            (Some(level), Some(at)) => format!("{name}: {level:.0}% ({}, {})", t("charging"), tf("last reported {}", &[&crate::batterylog::ago(at, crate::batterylog::now())])),
+            _ => format!("{name}: {}", t("charging")),
+        });
+    }
+    let level = entry.level?;
     Some(match (entry.live, entry.charging) {
         (true, true) => format!("{name}: {level:.0}% ({})", t("charging")),
         (true, false) => format!("{name}: {level:.0}%"),
@@ -98,8 +105,8 @@ pub fn tray_icons(settings: &Settings, snap: &Snapshot) -> Vec<shell::BatteryIco
         .filter_map(|entry| {
             let (tooltip, level) = (line(settings, entry)?, entry.level?);
             let charge = match (entry.live, entry.charging) {
-                (false, _) => shell::Charge::Offline,
-                (true, true) => shell::Charge::Charging,
+                (_, true) => shell::Charge::Charging,
+                (false, false) => shell::Charge::Offline,
                 (true, false) if level <= f64::from(settings.low_battery_warn_at) => shell::Charge::Low,
                 (true, false) => shell::Charge::Normal,
             };
@@ -138,7 +145,7 @@ impl LowBattery {
 
     fn due(&mut self, settings: &Settings, snap: &Snapshot) -> Vec<Warning> {
         let mut due = Vec::new();
-        for entry in entries(snap).iter().filter(|entry| entry.live) {
+        for entry in entries(snap).iter().filter(|entry| entry.live || entry.charging) {
             let level = entry.level.unwrap_or(100.0);
             let rearm = settings.low_battery_rearm_at.max(settings.low_battery_warn_at.saturating_add(1));
             if !settings.low_battery_warning || entry.charging || level.round() >= f64::from(rearm) {
@@ -289,6 +296,23 @@ mod tests {
         assert_eq!(icons[0].tooltip, "Viper Ultimate (Wireless): 55%");
         settings.tray_hidden.clear();
         assert_eq!(tray_icons(&settings, &snap)[2].charge, Charge::Offline);
+    }
+
+    #[test]
+    fn charging_is_visible_even_without_a_current_percentage() {
+        let settings = Settings { tray_battery_icons: true, ..Default::default() };
+        let snap = snapshot(vec![
+            (mouse("A", "BlackShark V2 Pro", 0x0528), detail(Some(50.0), Some(100), true)),
+            (mouse("B", "Headset", 2), detail(None, None, true)),
+        ]);
+        let lines = tray_lines(&settings, &snap);
+        assert!(lines[0].contains(t("charging")));
+        assert!(lines[0].contains("50%"));
+        assert!(!lines[0].contains(t("offline")));
+        assert!(lines[1].contains(t("charging")));
+        let icons = tray_icons(&settings, &snap);
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].charge, crate::shell::Charge::Charging);
     }
 
     #[test]

@@ -15,7 +15,7 @@ import time
 from typing import Optional
 
 from ..hid.base import HidDeviceInfo, HidError
-from ..protocol import barracuda, blackshark, blackshark_v3x
+from ..protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x
 from ..protocol.report import REPORT_SIZE, RazerReport, RazerReportError, Status
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,15 @@ def is_blackshark_interface(info: HidDeviceInfo) -> bool:
     return (info.usage_page >= 0xFF00
             and info.output_length >= blackshark.REPORT_SIZE
             and info.input_length >= blackshark.REPORT_SIZE)
+
+
+def is_blackshark_2020_interface(info: HidDeviceInfo) -> bool:
+    """The original BlackShark receiver's specific feature collection."""
+    return (info.product_id == blackshark_2020.PID_WIRELESS
+            and info.interface == blackshark_2020.INTERFACE
+            and info.usage_page == blackshark_2020.USAGE_PAGE
+            and info.usage == blackshark_2020.USAGE
+            and info.feature_length == blackshark_2020.REPORT_SIZE)
 
 
 def select_blackshark_interface(candidates: list):
@@ -449,18 +458,34 @@ class FeatureChannel:
         self._lock = threading.Lock()
         self._handle = None
 
-    def exchange(self, report: bytes) -> bytes:
-        """Send `report` and return what the device holds for its report id after."""
+    def exchange(self, report: bytes, *, accept=None, max_reads: int = 1) -> bytes:
+        """Send once, then read until the reply is accepted or the read limit is reached."""
         with self._lock:
             try:
-                if self._handle is None:
-                    self._handle = self._backend.open(self.info)
                 length = self.info.feature_length
-                self._handle.send_feature_report(report.ljust(length, b'\x00'))
-                time.sleep(self.wait)
-                return self._handle.get_feature_report(length, report[0])
+                self._send(report)
+                for _ in range(max(1, max_reads)):
+                    time.sleep(self.wait)
+                    reply = self._handle.get_feature_report(length, report[0])
+                    if accept is None or accept(reply):
+                        break
+                return reply
             except (HidError, OSError):
                 # The receiver was pulled out, say.  Start afresh next time.
+                self._close()
+                raise
+
+    def _send(self, report: bytes) -> None:
+        if self._handle is None:
+            self._handle = self._backend.open(self.info)
+        self._handle.send_feature_report(report.ljust(self.info.feature_length, b'\x00'))
+
+    def send(self, report: bytes) -> None:
+        """Send a feature report that has no documented device reply."""
+        with self._lock:
+            try:
+                self._send(report)
+            except (HidError, OSError):
                 self._close()
                 raise
 

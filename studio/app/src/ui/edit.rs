@@ -47,6 +47,8 @@ impl Default for ZoneEdit {
 pub struct AudioEdit {
     pub sidetone: bool,
     pub sidetone_level: f64,
+    pub microphone_volume: f64,
+    pub playback_volume: f64,
     pub equalizer: bool,
     pub preset: String,
     pub bands: Vec<f64>,
@@ -56,13 +58,57 @@ pub struct AudioEdit {
     pub do_not_disturb: bool,
     pub noise_cancelling: bool,
     pub power_saving: bool,
+    pub host_equalizers: HashMap<String, HostEqEdit>,
+    pub host_enhancements: HashMap<(String, String), HostEnhancementEdit>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostEnhancementEdit {
+    pub enabled: bool,
+    pub strength: f64,
+    pub dirty: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostEqEdit {
+    pub enabled: bool,
+    pub preset: String,
+    pub bands: Vec<f64>,
+    pub dirty: bool,
+}
+
+impl HostEqEdit {
+    fn read(value: &Value) -> Self {
+        Self {
+            enabled: value["enabled"] == true,
+            preset: value["preset"].as_str().unwrap_or("default").into(),
+            bands: value["bands"].as_array().map(|bands| bands.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),
+            dirty: false,
+        }
+    }
 }
 
 impl AudioEdit {
     fn read(audio: &Value) -> AudioEdit {
+        let mut host_enhancements = HashMap::new();
+        if let Some(directions) = audio["host_equalizer"].as_object() {
+            for (direction, state) in directions {
+                if let Some(enhancements) = state["enhancements"].as_object() {
+                    for (name, value) in enhancements {
+                        host_enhancements.insert((direction.clone(), name.clone()), HostEnhancementEdit {
+                            enabled: value["enabled"] == true,
+                            strength: value["strength"].as_f64().unwrap_or(50.0),
+                            dirty: false,
+                        });
+                    }
+                }
+            }
+        }
         AudioEdit {
             sidetone: audio["sidetone"] == true,
             sidetone_level: audio["sidetone_level"].as_f64().unwrap_or(0.0),
+            microphone_volume: audio["microphone_volume"].as_f64().unwrap_or(0.0),
+            playback_volume: audio["playback_volume"].as_f64().unwrap_or(0.0),
             equalizer: audio["equalizer"] == true,
             preset: audio["equalizer_preset"].as_str().unwrap_or_default().to_string(),
             bands: audio["equalizer_bands"].as_array().map(|b| b.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),
@@ -70,6 +116,10 @@ impl AudioEdit {
             do_not_disturb: audio["do_not_disturb"] == true,
             noise_cancelling: audio["microphone_noise_cancelling"] == true,
             power_saving: audio["power_saving"] == true,
+            host_equalizers: audio["host_equalizer"].as_object().map(|states| {
+                states.iter().map(|(direction, state)| (direction.clone(), HostEqEdit::read(state))).collect()
+            }).unwrap_or_default(),
+            host_enhancements,
         }
     }
 }
@@ -158,6 +208,7 @@ pub struct DeviceEdit {
     pub idle_minutes: Option<f32>,
     pub low_battery: Option<f32>,
     pub audio: AudioEdit,
+    pub audio_profile_revision: u64,
     generation: u64,
     detail_seen: bool,
     touched: Option<Instant>,
@@ -175,9 +226,31 @@ impl DeviceEdit {
 
     pub fn refresh(&mut self, device: &Device, detail: &Detail, snap: &Snapshot) {
         let Some(caps) = detail.caps.as_ref() else { return };
+        let switched = self.audio_profile_revision != detail.audio_profile_revision;
+        if switched {
+            self.audio_profile_revision = detail.audio_profile_revision;
+            self.touched = None;
+        }
         // The headset is the one holding these, and it can be used without Studio.
         if let Some(audio) = detail.audio.as_ref().filter(|_| !self.recently_touched()) {
-            self.audio = AudioEdit::read(audio);
+            let mut fresh = AudioEdit::read(audio);
+            // APO edits are drafts until Apply, so polling must preserve them.
+            if !switched {
+                for (direction, draft) in &self.audio.host_equalizers {
+                    if draft.dirty {
+                        fresh.host_equalizers.insert(direction.clone(), draft.clone());
+                    }
+                }
+                for (key, draft) in &self.audio.host_enhancements {
+                    if draft.dirty {
+                        fresh.host_enhancements.insert(key.clone(), draft.clone());
+                    }
+                }
+            }
+            self.audio = fresh;
+        }
+        if caps["idle_time_requires_connection"] == true && !self.recently_touched() {
+            self.idle_minutes = detail.idle_time.map(|s| s as f32 / 60.0).or(self.idle_minutes);
         }
         // The worker reads a device piece by piece after its capabilities, so
         // DPI, polling rate and the rest can arrive after the first look:
@@ -472,6 +545,23 @@ mod tests {
         edit.touch();
         edit.refresh(&device, &detail, &snap);
         assert_eq!(edit.audio.sidetone_level, 9.0);
+    }
+
+    #[test]
+    fn headset_sleep_timer_follows_reconnected_hardware() {
+        let device = Device { serial: "H1".into(), kind: "headset".into(), ..Default::default() };
+        let mut detail = Detail { caps: Some(json!({ "zones": {}, "idle_time_requires_connection": true })), idle_time: Some(3600), ..Default::default() };
+        let snap = Snapshot { generation: 1, ..Default::default() };
+        let mut edit = DeviceEdit::default();
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(60.0));
+        detail.idle_time = Some(0);
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(0.0));
+        edit.idle_minutes = Some(15.0);
+        edit.touch();
+        edit.refresh(&device, &detail, &snap);
+        assert_eq!(edit.idle_minutes, Some(15.0));
     }
 
     #[test]

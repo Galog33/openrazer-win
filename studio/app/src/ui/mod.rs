@@ -7,6 +7,7 @@ pub mod canvas;
 pub mod device;
 pub mod edit;
 pub mod effects;
+pub mod game_library;
 pub mod home;
 pub mod integrations;
 pub mod lighting;

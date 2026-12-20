@@ -4,6 +4,54 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- An offline x64 BlackShark installer build includes Studio, the standalone daemon/CLI, both Chroma stand-ins, verified Equalizer APO 1.4.2 and OpenRazer Dynamics v2. The wizard offers full audio installation and repair through an explicitly elevated audio step while retaining existing APO configurations.
+
+- Studio's searchable game library discovers installed games from Steam, Epic and available game installation records for GOG, Ubisoft, EA, Battle.net, Riot and Wargaming. Select detected executables when assigning profiles or an independent playback EQ. Local Steam artwork is displayed where cached. Full executable paths distinguish games with identical file names.
+
+- **BlackShark V2 Pro (2020)** on receiver `1532:0528`: The USB charging interface `1532:052e` is recognised and prompts for the wireless receiver when it is missing. Supported settings include battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). Studio rereads the sleep timer after reconnection and disables the timer control while the headset is unreachable. The percentage is withheld during charging because the receiver can report an inflated reading. Studio displays the active charging state separately from the last reliable reading and records the charge even without a current percentage. The receiver firmware version is reported, and Windows hardware microphone gain is adjustable from 0 to 100. Studio and the CLI control the matching Windows output volume with live readback, and Studio opens the Windows volume mixer and sound settings. Sidetone can be switched on or off and adjusted from 0 to 100; Studio labels it as a last-requested setting because the receiver has no verified readback. Apply sits to the right of the level value and is enabled only while sidetone is on. The Synapse EQ is processed on the PC.
+
+- **BlackShark V2 Pro (2020)**: Separate ten-band Windows output and microphone equalizers through optional Equalizer APO, with presets, custom bands, reset, Apply, and boost headroom. Curves are scoped to the receiver’s own Windows endpoints.
+
+- **BlackShark V2 Pro (2020)**: Playback bass boost, playback and microphone voice clarity, plus independent volume normalization and an adjustable microphone voice gate in the Enhancements tab. Dynamics use the optional original OpenRazer Dynamics plugin hosted by Equalizer APO, with smooth, bounded stereo-linked gain and a sample-peak guard.
+
+- **BlackShark V2 Pro (2020)**: Adjustable microphone noise suppression via version 2 of the optional OpenRazer Dynamics plugin. Adaptive spectral attenuation reduces steady background noise during speech, and normalization avoids boosting noise-dominated intervals. Existing gate and normalization profiles remain compatible.
+
+- **BlackShark V2 Pro (2020)**: Explicit microphone test with ten-second capture, peak meter, replay, stop and clear. Shared-mode WASAPI targets the receiver’s own capture and playback endpoints. Test samples are retained only in memory and automatically discarded.
+
+- **BlackShark V2 Pro (2020)**: Local audio profiles for output/microphone levels, sidetone, both EQs and all enhancements. Studio supports saving, duplicating, switching, automatic active-profile updates and existing foreground application links. Profile switching validates the required audio components and restores the previous settings if a write fails.
+
+- **BlackShark V2 Pro (2020)**: Rename audio profiles with their application links and default status preserved. Import and export a validated, versioned local JSON file containing only portable audio settings, with safe name collision handling and explicit Apply after import.
+
+- **BlackShark V2 Pro (2020)**: Foreground-application playback EQ overrides independent of full audio profiles. The saved curve is restored on leaving the app, lease expiry, shutdown or receiver setup; custom rules capture applied bands.
+
+### Changed
+
+- Clarify which BlackShark audio endpoints to select and when to restart Windows in the bundled installer.
+
+- Studio removes light background fringes from dark product photo edges and resizes transparent images with alpha-aware filtering, improving the BlackShark illustration on dark panels.
+
+- Add a tiny status lamp to the Home Quick-EQ button. It is green when either usable equalizer is applied, red when off, and neutral when status is unavailable.
+
+- Replace the modal Home Quick-EQ with an anchored, non-modal popup showing both compact ten-band equalizers, applied power states and I/O controls. Preset and band edits retain the shared Apply workflow.
+
+- Remove the redundant battery and sleep timer chips from About and hide the capability section when no other features are reported.
+
+- Move the microphone test into a collapsible microphone-icon button beside Playback. Collapsing the tool clears its Studio-owned test recording and stops any test playback.
+
+- Put Power first for headsets and replace the long Enhancements lists with compact icon tiles, applied-state indicators and one effect editor with On/Off buttons.
+
+- Remove the Playback and Microphone column headings, dividers and repeated instructions on the Enhancements tab.
+
+- Move sidetone controls into an animated disclosure beside the Microphone heading. The tab retains its green status indicator, tinted background and glowing outline while sidetone is enabled, even when its controls are collapsed.
+
+- Expand the output and microphone equalizer controls when their respective switches are enabled, and collapse them when disabled. Apply remains available for an unapplied off setting.
+
+- Add the manufacturer's product picture for the BlackShark V2 Pro (2020) and a compact Quick-EQ button on Home that opens its playback and microphone equalizers together.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

@@ -10,7 +10,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/openrazer-win)](https://pypi.org/project/openrazer-win/)
-[![Devices: 295](https://img.shields.io/badge/devices-295-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
+[![Devices: 296](https://img.shields.io/badge/devices-296-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
 
 [文档](https://ar4ikov.github.io/openrazer-win/) ·
 [支持的设备](https://ar4ikov.github.io/openrazer-win/#devices) ·
@@ -31,7 +31,7 @@
 D-Bus 被替换为回环 JSON-RPC 后台服务，**每一处设备特殊行为都直接从上游 C 源码转译而来**——
 因此 OpenRazer 已知的全部 282 个 USB 设备在这里的表现与 Linux 上一致，
 此外还有仍在上游拉取请求审查中的 Pro Type Ultra 和 Basilisk V4 Pro、
-上游完全无法触及的一款蓝牙耳机，以及 BlackShark V2 HyperSpeed、BlackShark V2 Pro（2023）、
+上游完全无法触及的一款蓝牙耳机，以及 BlackShark V2 HyperSpeed、BlackShark V2 Pro（2020 和 2023）、
 BlackShark V3 X HyperSpeed 和 Barracuda X。
 
 <p align="center"><img src="docs/images/studio-lighting.png" alt="OpenRazer Studio：一把 BlackWidow 键盘，依据它自己的产品照片绘制，按图层逐键点亮" width="860"></p>
@@ -452,13 +452,13 @@ Windows 把每个接口暴露为独立的 HID 集合，因此移植版会打开�
 | 耳机（Kraken 协议） | 8 |
 | 耳机（Bluetooth LE） | 1 |
 | 耳机（BlackShark V2 HyperSpeed） | 2 |
-| 耳机（BlackShark V2 Pro，2023） | 1 |
+| 耳机（BlackShark V2 Pro，2020/2023） | 2 |
 | 耳机（BlackShark V3 X HyperSpeed） | 4 |
 | 耳机（Barracuda X） | 1 |
 | 鼠标垫 | 8 |
 | 键区 | 7 |
 | eGPU 外接显卡坞 | 2 |
-| **总计** | **295** |
+| **总计** | **296** |
 
 **DeathAdder 3.5G** 及其 Black 版本需要先安装驱动程序：它们通过 Windows 自带驱动不会发送的 USB
 请求接收设置。`openrazer-win driver install`（或 Studio 主页上的“安装驱动程序”）会在 UAC 确认后为它们
@@ -557,6 +557,28 @@ Windows 主题色，另一只用静态颜色或其他灯效。在 Studio 中选�
 而且 Windows 不会为未配对的 LE 连接创建设备节点。由于一次扫描
 要几秒钟，无线电扫描的频率远低于 USB 总线，
 错过的广播也不会被当作设备拔出。
+
+### BlackShark V2 Pro (2020)
+
+BlackShark V2 Pro (2020) 通过接收器 `1532:0528` 进行设置。USB 充电接口 `1532:052e` 单独识别；缺少接收器时，Studio 会提示连接它（[Battery Hub #320](https://github.com/battery-hub/battery-hub/issues/320)）。接收器支持电量、充电状态及休眠定时器（关闭、15、30、45 或 60 分钟）。耳机关机后再次连接时，Studio 会重新读取定时器，耳机可连接时才允许修改。充电时，Studio 显示充电状态，以及上次可靠的电量百分比和测量时间（若有）。接收器可能高估当前电量。支持关闭或设置侧音（0 至 100）。耳机用户已通过实机测试确认能听到麦克风回放，关闭侧音后回放减弱或消失。支持读取接收器固件版本及麦克风硬件输入音量。通过 Windows Core Audio 将麦克风增益（0 至 100）设置到对应的物理接收器。Studio 和 CLI 也可读取并调整对应的 Windows 播放端点音量（0 至 100）。Studio 可直接打开 Windows 音量混合器和声音设置。接收器接受侧音设置命令，但无法读取当前数值，因此 Studio 显示上次请求的设置（初始为关闭、50）。USB 抓包确认 Synapse 4 的扬声器和麦克风均衡器由电脑处理。
+
+Studio 提供独立的耳机输出和麦克风十段均衡器（31 Hz–16 kHz，±12 dB），包括自主设计的预设、自定义曲线、重置和应用按钮。安装 [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)，在设备选择器中启用两个 BlackShark 音频端点，并启用其 Windows 音频增强。OpenRazer 在现有 APO 配置开头添加仅针对相应设备的配置文件引用，保留原有滤波器；正增益会自动预留余量。处理适用于通过 Windows 系统效果的共享模式音频，独占模式及 ASIO 可能绕过处理。未启用 APO 时，Studio 会显示设置说明。
+
+**音频增强**选项卡提供低音增强、耳机和麦克风人声清晰度、输入和输出音量标准化以及麦克风语音门限。低音和人声清晰度通过 Equalizer APO 的独立频率滤波器实现。音量标准化和语音门限需要本地编译的可选 OpenRazer Dynamics 插件，详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。各音频端点及效果均独立设置，点击应用后生效。
+
+麦克风**噪声抑制**使用 OpenRazer Dynamics 第二版插件，对持续背景噪声进行自适应频谱抑制。强度可调范围为 0–100%，处理先于语音门限和音量标准化，在 48 kHz 下启用非零强度时增加约 21 毫秒延迟。编译、安装及测量结果详见[音频指南](docs/blackshark-2020-audio.md#optional-dynamics-component)。
+
+**声音**选项卡还提供用户主动启动的麦克风测试。通过对应的 Windows 麦克风端点录制最多十秒的音频，查看电平并通过耳机试听。临时录音只保存在后台服务的内存中，离开测试面板时清除，两分钟后自动过期。音频不会通过 RPC 传输或保存至磁盘。
+
+Studio 的配置文件选项卡支持保存和切换接收器的本地音频配置，包括 Windows 输出和麦克风音量、上次请求的侧音设置、两个均衡器及音效。首个配置文件保存已应用的设置；之后新建的配置保留音量，均衡器恢复平坦并关闭，音效及侧音关闭。复制配置文件可以保留原设置。Studio 中应用的更改会更新当前配置文件，也可将配置文件关联到前台应用程序。参见[音频支持和限制](docs/blackshark-2020-audio.md)。
+
+音频配置文件可以重命名，同时保留关联的应用及默认配置状态。导出和导入采用带版本号的 OpenRazer JSON 文件，保存可移植的耳机音频设置。导入会新增未启用的配置文件，重名时自动添加编号，保留原有配置及当前播放设置。
+
+在声音选项卡中，可以将独立的输出均衡器关联到游戏或应用。匹配的程序位于前台时 Studio 会应用该曲线，离开后恢复已保存的输出均衡器。普通音频配置文件、麦克风、音量、侧音及音效保留各自的设置。自定义选项会捕获当前已应用的基础均衡器频段。
+
+在 Windows x64 上从此源代码运行 `tools/build-blackshark-installer.ps1` 可构建完整的本地 BlackShark 安装程序。它包含 Studio、后台服务与命令行、两种 Chroma 兼容库、Equalizer APO 和 OpenRazer Dynamics v2。音频组件安装需要管理员批准，并使用 APO 官方设备选择器。参见[完整安装指南](docs/blackshark-2020-audio.md#full-windows-x64-installer)。
+
+在声音选项卡或关联配置文件时打开 **游戏库**。Studio 从 Steam 库（包括其他磁盘）、Epic 本地清单以及可用的 Windows 游戏安装记录中查找 GOG、Ubisoft、EA、Battle.net、Riot 和 Wargaming 的已安装游戏。可按游戏名称、平台或可执行文件搜索，并选择游戏本体的程序。若 Steam 本地已有封面缓存，则显示封面。游戏库关联使用完整的可执行文件路径，也支持旧的文件名关联和手动选择。在后台读取本地安装信息和游戏目录，无需启动游戏或下载封面。
 
 ### BlackShark V2 HyperSpeed
 

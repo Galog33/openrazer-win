@@ -66,6 +66,22 @@ def test_doctor_runs_without_hardware(capsys):
     assert 'supported product ids' in output
 
 
+def test_doctor_identifies_the_blackshark_charging_interface(capsys, monkeypatch):
+    from openrazer_win import hid
+    from openrazer_win.hid.fake import FakeHidBackend, FakeRazerDevice
+
+    backend = FakeHidBackend([FakeRazerDevice(0x052E, 'Razer BlackShark V2 Pro')])
+    monkeypatch.setattr(hid, 'get_backend', lambda: backend)
+    monkeypatch.setattr('openrazer_win.cli._report_devices_beyond_hid', lambda *a: None)
+    monkeypatch.setattr('openrazer_win.cli._report_bluetooth_support', lambda: None)
+    main(['doctor'])
+    output = capsys.readouterr().out
+    assert 'charging interface; use the 2.4 GHz receiver for settings.' in output
+    assert 'NOT IN DATABASE' not in output
+    assert 'Synapse may be holding' not in output
+    assert '<- control interface' not in output
+
+
 def test_doctor_explains_the_deathadder_3_5g(capsys, monkeypatch):
     """Issue #29: no Synapse advice for a mouse Windows cannot reach anyway."""
     from openrazer_win import hid

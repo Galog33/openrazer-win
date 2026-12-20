@@ -6,7 +6,9 @@
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(payload)");
+    println!("cargo::rustc-check-cfg=cfg(audio_payload)");
     println!("cargo::rerun-if-env-changed=OPENRAZER_STUDIO_PAYLOAD");
+    println!("cargo::rerun-if-env-changed=OPENRAZER_STUDIO_AUDIO_PAYLOAD");
     if let Some(dir) = std::env::var_os("OPENRAZER_STUDIO_PAYLOAD") {
         let dir = std::path::PathBuf::from(dir);
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
@@ -16,6 +18,18 @@ fn main() {
             println!("cargo::rerun-if-changed={}", from.display());
         }
         println!("cargo::rustc-cfg=payload");
+    }
+    if let Some(dir) = std::env::var_os("OPENRAZER_STUDIO_AUDIO_PAYLOAD") {
+        assert!(std::env::var_os("OPENRAZER_STUDIO_PAYLOAD").is_some(), "audio requires the Studio and daemon payload");
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64"), "BlackShark audio payload is Windows x64 only");
+        let dir = std::path::PathBuf::from(dir);
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+        for name in ["EqualizerAPO-x64-1.4.2.exe", "OpenRazerDynamics2.dll"] {
+            let from = dir.join(name);
+            std::fs::copy(&from, out.join(name)).unwrap_or_else(|e| panic!("OPENRAZER_STUDIO_AUDIO_PAYLOAD has no readable {}: {e}", from.display()));
+            println!("cargo::rerun-if-changed={}", from.display());
+        }
+        println!("cargo::rustc-cfg=audio_payload");
     }
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

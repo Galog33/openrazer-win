@@ -12,9 +12,10 @@ import itertools
 import queue
 from typing import Optional
 
-from ..protocol import barracuda, blackshark, blackshark_v3x
+from ..protocol import barracuda, blackshark, blackshark_2020, blackshark_v3x
 from ..protocol.report import REPORT_SIZE, RazerReport, Status, calculate_crc
 from .base import HidDeviceInfo, HidError
+from . import equalizer_apo
 
 _SERIAL_COUNTER = itertools.count(1)
 
@@ -100,6 +101,128 @@ class FakeHeadset:
             payload = bytes((byte - 5) & 0xFF for byte in payload)
         self.registers[command] = payload
         return blackshark.Status.OK, b'\x00'
+
+
+class FakePlaybackVolume:
+    def __init__(self):
+        self.level = 100
+
+    def get_level(self) -> int:
+        return self.level
+
+    def set_level(self, level: int) -> None:
+        if not 0 <= level <= 100:
+            raise HidError('unexpected playback level')
+        self.level = level
+
+
+class FakeHostEqualizer:
+    def __init__(self):
+        self.settings = {direction: equalizer_apo.default_settings() for direction in equalizer_apo.PRESETS}
+        self.enhancements = {direction: equalizer_apo.default_enhancements(direction) for direction in equalizer_apo.ENHANCEMENTS}
+        self.playback_override = None
+
+    def status(self, direction):
+        state = dict(self.settings[direction], status="ready", dynamics_ready=True, noise_ready=True,
+                     enhancements=self.enhancements[direction])
+        if direction == "playback" and self.playback_override is not None:
+            state["playback_override"] = dict(self.playback_override)
+        return state
+
+    def apply_playback_override(self, settings):
+        self.playback_override = equalizer_apo.validate("playback", settings)
+
+    def clear_playback_override(self):
+        changed = self.playback_override is not None
+        self.playback_override = None
+        return changed
+
+    def apply(self, direction, settings):
+        self.settings[direction] = equalizer_apo.validate(direction, settings)
+
+    def apply_enhancement(self, direction, name, setting):
+        validated = equalizer_apo.validate_enhancement(direction, name, setting)
+        self.enhancements[direction][name] = validated
+
+    def profile_state(self, direction):
+        return equalizer_apo.profile_settings(direction, dict(self.settings[direction], enhancements=self.enhancements[direction]))
+
+    def prepare_profile(self, direction, settings):
+        return equalizer_apo.profile_settings(direction, settings)
+
+    def apply_profile(self, direction, settings):
+        state = self.prepare_profile(direction, settings)
+        self.settings[direction] = equalizer_apo.validate(direction, state)
+        self.enhancements[direction] = state["enhancements"]
+
+
+class FakeMicrophoneTestAudio:
+    """A synthetic 1-second mono test clip; never opens an audio endpoint."""
+
+    def capture(self, should_stop, receive, maximum_frames):
+        if not should_stop():
+            receive(b'\x00\x10' * min(48_000, maximum_frames))
+
+    def playback(self, should_stop, pcm, progress):
+        if not should_stop():
+            progress(len(pcm) // 4)
+
+
+class FakeBlackShark2020:
+    def __init__(self):
+        # The default status mirrors the actual captured headset reply.
+        self.reply = bytes.fromhex('ff 0f 05 fe 12 04 1f 08 05 03 05 01 0e 78 32 33').ljust(64, b'\x00')
+        self.requested = False
+        self.replies = []
+        self.idle_enabled = True
+        self.idle_seconds = 900
+        self.ignore_idle_writes = 0
+        self._pending_reply = None
+        self.sidetone_gain = 0xc0
+        self.microphone_level = 100
+        self.playback = FakePlaybackVolume()
+        self.equalizer = FakeHostEqualizer()
+
+    def get_level(self) -> int:
+        return self.microphone_level
+
+    def set_level(self, level: int) -> None:
+        if not 0 <= level <= 100:
+            raise HidError('unexpected BlackShark 2020 microphone level')
+        self.microphone_level = level
+
+    def set_feature(self, data: bytes) -> None:
+        if data == blackshark_2020.battery_request():
+            self._pending_reply = None
+        elif data == blackshark_2020.firmware_request():
+            self._pending_reply = (bytes.fromhex('ff 1b 05 fe 07 04 0f 14 02') + b'1.00.13,host').ljust(64, b'\x00')
+        elif data == blackshark_2020.idle_request():
+            body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
+            self._pending_reply = (bytes.fromhex('ff 0c 05 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+        elif (len(data) == 64 and data.startswith(bytes.fromhex('ff 0a 00 ff 04 12 f1 05 41'))
+              and data[9] in (0, 1) and not any(data[12:])):
+            seconds = int.from_bytes(data[10:12], 'little')
+            if seconds not in blackshark_2020.IDLE_CHOICES[1:]:
+                raise HidError('unexpected BlackShark 2020 sleep timer')
+            body = bytes([self.idle_enabled]) + self.idle_seconds.to_bytes(2, 'little')
+            self._pending_reply = (bytes.fromhex('ff 01 00 fe 12 04 1f 05 41') + body).ljust(64, b'\x00')
+            if self.ignore_idle_writes:
+                self.ignore_idle_writes -= 1
+            else:
+                self.idle_enabled = bool(data[9])
+                self.idle_seconds = seconds
+        elif (len(data) == 64 and data.startswith(bytes.fromhex('ff 0a 00 ff 04 0e f1 05 01 04 00'))
+              and 0xc0 <= data[11] <= 0xee and not any(data[12:])):
+            self.sidetone_gain = data[11]
+            # The write leaves the previous feature reply untouched.
+        else:
+            raise HidError('unexpected BlackShark 2020 feature report')
+        self.requested = True
+
+    def get_feature(self, length: int, report_id: int) -> bytes:
+        if not self.requested or length != 64 or report_id != 0xff:
+            raise HidError('unexpected BlackShark 2020 read')
+        return self.replies.pop(0) if self.replies else self._pending_reply or self.reply
 
 
 class FakeHeadsetV3X:
@@ -732,14 +855,15 @@ class FakeRazerDevice:
         v3x = product_id in blackshark_v3x.PRODUCT_IDS
         tunnel = product_id in barracuda.PRODUCT_IDS
         v2pro = product_id == 0x0555
+        v2pro2020 = product_id == blackshark_2020.PID_WIRELESS
         self.headset_info = HidDeviceInfo(
             path=self.info.path + '&headset',
             vendor_id=vendor_id,
             product_id=product_id,
             interface=0 if v3x else blackshark.INTERFACE,
-            usage_page=0xFF82 if v3x else 0xFF00 if (tunnel or v2pro) else blackshark.USAGE_PAGE,
+            usage_page=0xFF82 if v3x else 0xFF00 if (tunnel or v2pro or v2pro2020) else blackshark.USAGE_PAGE,
             usage=0x0001,
-            feature_length=blackshark_v3x.REPORT_SIZE if v3x else 0,
+            feature_length=64 if (v3x or v2pro2020) else 0,
             input_length=blackshark.REPORT_SIZE,
             output_length=blackshark.REPORT_SIZE,
             product=name,
@@ -761,6 +885,8 @@ class FakeRazerDevice:
                                           product_id in blackshark_v3x.WIRED_PRODUCT_IDS)
         elif headset and tunnel:
             self.headset = FakeBarracuda(self.input_reports.put)
+        elif headset and v2pro2020:
+            self.headset = FakeBlackShark2020()
         elif headset and v2pro:
             self.headset = FakeBlackSharkV2Pro()
         elif headset:
@@ -1120,6 +1246,31 @@ class FakeHidBackend:
             if device.headset_info is not None and device.headset_info.path == info.path:
                 return FakeHidHandle(device, device.headset_info)
         raise HidError('no such fake device: {0}'.format(info.path))
+
+    def capture_volume(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset
+        return None
+
+    def playback_volume(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset.playback
+        return None
+
+    def host_equalizer(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                return device.headset.equalizer
+        return None
+
+    def microphone_test(self, info: HidDeviceInfo):
+        for device in self.devices:
+            if device.headset_info == info and isinstance(device.headset, FakeBlackShark2020):
+                from ..core.microphone_test import MicrophoneTest
+                return MicrophoneTest(FakeMicrophoneTestAudio())
+        return None
 
     def open_input(self, info: HidDeviceInfo) -> FakeInputReader:
         for device in self.devices:

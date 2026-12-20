@@ -210,6 +210,8 @@ pub mod icon {
     pub const SYNC: &str = "\u{E895}";
     pub const KEYBOARD: &str = "\u{E765}";
     pub const MOUSE: &str = "\u{E962}";
+    pub const MICROPHONE: &str = "\u{E720}";
+    pub const FILTER: &str = "\u{E71C}";
     pub const HEADSET: &str = "\u{E7F6}";
     pub const GAME: &str = "\u{E7FC}";
     pub const BATTERY: &str = "\u{E83F}";

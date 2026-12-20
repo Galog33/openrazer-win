@@ -10,7 +10,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/downloads/)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/openrazer-win)](https://pypi.org/project/openrazer-win/)
-[![Devices: 295](https://img.shields.io/badge/devices-295-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
+[![Devices: 296](https://img.shields.io/badge/devices-296-orange)](https://ar4ikov.github.io/openrazer-win/#devices)
 
 [Documentation](https://ar4ikov.github.io/openrazer-win/) ·
 [Supported devices](https://ar4ikov.github.io/openrazer-win/#devices) ·
@@ -32,7 +32,7 @@ D-Bus is replaced by a loopback JSON-RPC daemon, and **every device quirk is tra
 the upstream C sources** — so all 282 USB devices OpenRazer knows about behave the same way here as they
 do on Linux, plus the Pro Type Ultra and the Basilisk V4 Pro from upstream pull requests still in
 review, a Bluetooth headset upstream cannot reach at all, the BlackShark V2 HyperSpeed, the BlackShark
-V2 Pro (2023), the BlackShark V3 X HyperSpeed and the Barracuda X.
+V2 Pro (2020 and 2023), the BlackShark V3 X HyperSpeed and the Barracuda X.
 
 <p align="center"><img src="docs/images/studio-lighting.png" alt="OpenRazer Studio: a BlackWidow keyboard drawn from its own product photo, lit key by key in layers" width="860"></p>
 
@@ -497,13 +497,13 @@ to have a backlight it does not have.
 | Headsets (Kraken protocol) | 8 |
 | Headsets (Bluetooth LE) | 1 |
 | Headsets (BlackShark V2 HyperSpeed) | 2 |
-| Headsets (BlackShark V2 Pro, 2023) | 1 |
+| Headsets (BlackShark V2 Pro, 2020/2023) | 2 |
 | Headsets (BlackShark V3 X HyperSpeed) | 4 |
 | Headsets (Barracuda X) | 1 |
 | Mousepads | 8 |
 | Keypads | 7 |
 | eGPU enclosures | 2 |
-| **Total** | **295** |
+| **Total** | **296** |
 
 The **DeathAdder 3.5G** and its Black edition need a driver first. They take their settings
 through a USB request that Windows' own driver will not send, so `openrazer-win driver install`
@@ -604,6 +604,28 @@ not use its classic Bluetooth address on the LE side (this one advertises one by
 and Windows creates no device node for an unpaired LE connection. Because a sweep takes a few
 seconds, the radio is swept far less often than the USB bus, and a missed advertisement is not
 treated as an unplugged device.
+
+### BlackShark V2 Pro (2020)
+
+The BlackShark V2 Pro (2020) uses receiver `1532:0528` for its settings. The USB charging interface `1532:052e` is recognised separately and directs users to the wireless receiver if it is missing, based on the cable evidence in [Battery Hub issue #320](https://github.com/battery-hub/battery-hub/issues/320). The receiver reports battery percentage and charging status and supports a sleep timer (Off, 15, 30, 45 or 60 minutes). Studio refreshes the timer after the powered-off headset reconnects and enables changes when it is reachable. While charging, Studio shows the charging state and the last reliable percentage with its age, when available. The receiver can overstate the current percentage. Sidetone can be turned off or set from 0 to 100. Audible microphone playback and its reduction when disabled were confirmed by the headset owner during a hardware test. Receiver firmware version and hardware microphone input level are read directly. The microphone gain can be set from 0 to 100 through Windows Core Audio, matched to the physical receiver. Studio and the CLI also read and set the matching Windows playback endpoint level from 0 to 100. Studio opens the Windows volume mixer and sound settings directly. The receiver accepts sidetone writes; its current value cannot be read, so Studio shows the last requested setting (initially Off, level 50). Speaker and microphone EQ changes in Synapse 4 are PC-side effects, as confirmed by USB captures; the headset exposes no corresponding controls.
+
+Studio provides separate ten-band output and microphone equalizers (31 Hz–16 kHz, ±12 dB), independently designed presets, custom curves, reset and explicit Apply. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) and select both BlackShark endpoints in its Device Selector. Enable Windows audio enhancements on those endpoints. OpenRazer adds device-specific configuration includes at the beginning of the existing APO configuration and preserves the existing filters; positive boosts have automatic headroom. The effect works with Windows audio that passes through system effects, including shared-mode applications. Exclusive/ASIO paths may bypass it. If the APO is unavailable, the controls show setup instructions; applying a curve requires the selected endpoint to be attached.
+
+For the full local x64 BlackShark installer, run `tools/build-blackshark-installer.ps1` from this checkout. The resulting standalone Setup includes Studio, its daemon and CLI, both Chroma stand-ins, Equalizer APO and OpenRazer Dynamics v2. The audio installation option uses Windows administrator approval and the official APO Device Selector. See [the full installer guide](docs/blackshark-2020-audio.md#full-windows-x64-installer).
+
+The **Enhancements** tab provides bass boost, playback and microphone voice clarity, volume normalization for both directions, and a microphone voice gate. Bass and clarity are independent frequency shaping filters through Equalizer APO. Normalization and the gate use the optional locally built OpenRazer Dynamics plugin, described in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component). Effects are applied explicitly, with independent endpoint settings.
+
+The microphone **Noise suppression** control uses the version 2 OpenRazer Dynamics plugin for adaptive spectral reduction of steady background noise. It has a 0–100% strength control, operates before the gate and normalization, and adds approximately 21 ms of processing latency at 48 kHz when enabled with nonzero strength. Build/setup instructions and measured signal tests are in the [BlackShark audio guide](docs/blackshark-2020-audio.md#optional-dynamics-component).
+
+The **Sound** tab also provides a user-initiated microphone test. Record for up to ten seconds through the matching Windows capture endpoint, view the level and listen to the result through the headset. The temporary clip stays in daemon memory, is cleared on leaving the test panel, and expires after two minutes. No test audio is sent over RPC or saved to disk.
+
+Studio’s Profiles tab saves and switches local audio profiles for the receiver, including Windows output and microphone levels, the last requested sidetone, both equalizers and enhancements. The first profile captures the applied settings; further new profiles keep the levels and start with flat, disabled EQ and effects and sidetone off. Duplicate a profile to retain its settings. Changes applied in Studio update the active profile. Profiles can also be linked to foreground applications. See [audio support and limitations](docs/blackshark-2020-audio.md).
+
+Audio profiles can be renamed while retaining their linked apps and default status. Export and import use a versioned OpenRazer JSON file containing portable headset audio settings. An import adds an inactive profile, with a numbered name if necessary, so existing profiles and playback remain intact.
+
+The Sound tab can link an independent playback EQ to a game or application. Studio applies that curve only while the matching executable is in the foreground, restoring the saved output EQ when leaving it. The normal audio profile, microphone, levels, sidetone and enhancements retain their own settings. The Custom option captures the currently applied base EQ bands.
+
+Open **Game library** from the Sound tab or when linking a profile. Studio discovers installed titles from Steam libraries (including other drives), Epic's local manifests and available Windows game installation records for GOG, Ubisoft, EA, Battle.net, Riot and Wargaming. Search by title, launcher or executable and select the actual game program. Steam covers already cached locally are shown where available. Library links match the full executable path. Old file-name links and manual selection remain supported. Discovery reads local metadata and game directories in the background without launching games or downloading artwork.
 
 ### BlackShark V2 HyperSpeed
 

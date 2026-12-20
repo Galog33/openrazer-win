@@ -49,10 +49,17 @@ pub fn has_payload() -> bool {
     APP.is_some() && DAEMON.is_some()
 }
 
+/// Verify that the exact binaries carried by a release have usable PE headers.
+/// The ordinary CI build without the optional audio bundle is still supported.
+pub fn self_test() -> bool {
+    APP.zip(DAEMON).is_some_and(|(app, daemon)| crate::audio::pe_machine(app) == Some(0x8664)
+        && crate::audio::pe_machine(daemon) == Some(0x8664)) && crate::audio::payload_valid()
+}
+
 // -- where things go -------------------------------------------------------------------
 
 #[cfg(windows)]
-fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     unsafe {
@@ -148,23 +155,7 @@ pub fn install(dir: &Path, options: &Options, repair: bool, progress: &dyn Progr
     }
 
     progress.step(tf("Copying files to {}…", &[&dir.display()]), 0.15);
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let me = std::env::current_exe().ok();
-    let mut listed = Vec::new();
-    let total = files.len() as f32;
-    for (i, (name, bytes)) in files.iter().enumerate() {
-        let path = dir.join(name);
-        listed.push((name.to_string(), bytes.len() as u64));
-        // The installer cannot overwrite itself; it is the installed copy already.
-        if *name == SETUP_EXE && me.as_ref().is_some_and(|me| install::same_path(me, &path)) {
-            continue;
-        }
-        let was_there = path.exists();
-        if put(&path, bytes)? && repair {
-            progress.note(if was_there { tf("Replaced a damaged {}", &[name]) } else { tf("Put back the missing {}", &[name]) });
-        }
-        progress.step(tf("Copying files to {}…", &[&dir.display()]), 0.15 + 0.55 * (i as f32 + 1.0) / total);
-    }
+    let listed = copy_payload(dir, &files, repair, progress)?;
     let (y, m, d) = install::civil_from_days(days());
     let manifest = Manifest { version: VERSION.into(), installed: format!("{y:04}-{m:02}-{d:02}"), options: options.clone(), files: listed.clone() };
     paths::write_atomic(&dir.join(MANIFEST), serde_json::to_string_pretty(&manifest).unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
@@ -200,6 +191,51 @@ pub fn install(dir: &Path, options: &Options, repair: bool, progress: &dyn Progr
         progress.step(t("Checking settings files…").into(), 0.93);
         check_settings(progress);
     }
+    progress.step(t("Done").into(), 1.0);
+    Ok(())
+}
+
+/// Copy and verify the actual embedded files independently of registry,
+/// running processes and shortcuts, so the real payload can be tested safely.
+fn copy_payload(dir: &Path, files: &[File], repair: bool, progress: &dyn Progress) -> Result<Vec<(String, u64)>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let me = std::env::current_exe().ok();
+    let mut listed = Vec::new();
+    let total = files.len() as f32;
+    for (i, (name, bytes)) in files.iter().enumerate() {
+        let path = dir.join(name);
+        listed.push((name.to_string(), bytes.len() as u64));
+        // The installer cannot overwrite itself; it is the installed copy already.
+        if *name == SETUP_EXE && me.as_ref().is_some_and(|me| install::same_path(me, &path)) {
+            continue;
+        }
+        let was_there = path.exists();
+        if put(&path, bytes)? && repair {
+            progress.note(if was_there { tf("Replaced a damaged {}", &[name]) } else { tf("Put back the missing {}", &[name]) });
+        }
+        if !std::fs::read(&path).is_ok_and(|written| written == bytes.as_ref()) {
+            return Err(format!("installed file does not match the payload: {}", path.display()));
+        }
+        progress.step(tf("Copying files to {}…", &[&dir.display()]), 0.15 + 0.55 * (i as f32 + 1.0) / total);
+    }
+    Ok(listed)
+}
+
+/// Leave the normal per-user installer unchanged and request elevation only
+/// for the optional system-wide Windows audio components.
+pub fn install_with_audio(dir: &Path, options: &Options, repair: bool, audio: bool, progress: &dyn Progress) -> Result<(), String> {
+    if !audio { return install(dir, options, repair, progress); }
+    if !crate::audio::has_payload() { return Err(t("This installer has no audio components inside it.").into()); }
+    struct Partial<'a>(&'a dyn Progress);
+    impl Progress for Partial<'_> {
+        fn step(&self, text: String, fraction: f32) { self.0.step(text, fraction * 0.8); }
+        fn note(&self, text: String) { self.0.note(text); }
+    }
+    install(dir, options, repair, &Partial(progress))?;
+    progress.step(t("Installing Equalizer APO and OpenRazer Dynamics…").into(), 0.85);
+    progress.note(t("In the Equalizer APO Device Selector, select both headset endpoints (microphone & Headset-speakers). If Equalizer APO asks you to restart, choose “Restart later”. Restart Windows only after the OpenRazer Studio installer has fully completed.").into());
+    crate::audio::install()?;
+    progress.note(t("Equalizer APO and OpenRazer Dynamics are installed. If Windows requests a restart, restart before testing the audio effects.").into());
     progress.step(t("Done").into(), 1.0);
     Ok(())
 }
@@ -444,5 +480,23 @@ mod tests {
         let dir = std::env::temp_dir().join("openrazer-setup-nothing");
         assert!(install(&dir, &Options::default(), false, &Quiet).is_err());
         assert!(!dir.exists());
+    }
+
+    #[cfg(payload)]
+    #[test]
+    fn bundled_files_install_and_repair_in_scratch() {
+        let root = std::env::temp_dir().join(format!("openrazer-bundle-test-{}", std::process::id()));
+        let files = payload().unwrap();
+        assert!(self_test());
+        let listed = copy_payload(&root, &files, false, &Quiet).unwrap();
+        for (name, bytes) in &files { assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes.as_ref()); }
+        std::fs::remove_file(root.join(DAEMON_EXE)).unwrap();
+        std::fs::write(root.join(APP_EXE), b"damaged").unwrap();
+        assert_eq!(copy_payload(&root, &files, true, &Quiet).unwrap(), listed);
+        for (name, bytes) in &files {
+            assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes.as_ref());
+            std::fs::remove_file(root.join(name)).unwrap();
+        }
+        std::fs::remove_dir(root).unwrap();
     }
 }

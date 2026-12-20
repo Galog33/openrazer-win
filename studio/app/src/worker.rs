@@ -9,6 +9,8 @@ use openrazer_studio_core::rpc::{Client, RpcError};
 use openrazer_studio_core::{t, tf};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -84,10 +86,21 @@ pub struct Detail {
     pub macros: Option<Value>,
     /// A headset's own sound settings.
     pub audio: Option<Value>,
+    /// Advances when an audio profile is applied, so pending edits meant for
+    /// the previous profile cannot overwrite the one just selected.
+    pub audio_profile_revision: u64,
     /// Onboard button memory, for mice that have it:
     /// `{ profiles, profile, buttons: [{id, name}], bindings: { normal: [..], hypershift: [..] }, macros }`,
     /// the bindings in the same order as the buttons, the macros by id as bindings spell it.
     pub onboard: Option<Value>,
+}
+
+impl Detail {
+    /// Some receivers remain listed while their wireless headset is off.
+    /// A valid charging state or a fresh level establishes contact with it.
+    pub fn power_available(&self) -> bool {
+        self.charging.is_some() || self.battery_seen.is_none() && self.battery.is_some_and(|level| level > 0.0)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +108,13 @@ pub struct Toast {
     pub text: String,
     pub error: bool,
     pub at: Instant,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProfileRenameResult {
+    pub serial: String,
+    pub old_name: String,
+    pub new_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +130,7 @@ pub struct Snapshot {
     /// ... and what each was given.
     pub software_options: HashMap<String, Value>,
     pub toast: Option<Toast>,
+    pub profile_rename: Option<ProfileRenameResult>,
     /// Bumped whenever the saved state changes, so the UI can reload from it.
     pub generation: u64,
     pub busy: bool,
@@ -126,6 +147,8 @@ pub struct Snapshot {
     /// Razer devices plugged in that the port knows, but Windows gives no
     /// way to set up (issue #29).
     pub unreachable: Vec<(u16, String)>,
+    /// Charging connections that need their wireless receiver to be controlled.
+    pub receiver_required: Vec<(u16, String)>,
     /// The daemon's integrations: the accent colour, Chroma games.
     pub integrations: Value,
     /// Every battery's last reading and last charge, connected or not.
@@ -142,6 +165,10 @@ pub enum Command {
     Rescan,
     LoadDevice(String),
     ReadAudio(String),
+    AudioProfileCall { serial: String, method: String, argument: Value, revision: u64 },
+    PlaybackEqOverride { serial: String, settings: Option<Value>, sampled_at: Instant },
+    ReadMicrophoneTest(String),
+    ClearMicrophoneTest(String),
     Call { serial: String, method: String, args: Vec<Value>, zone: Option<String>, then: Then },
     Software { serial: String, effect: String, options: Value },
     /// `quiet` for the automatic switch, which should not pop a toast every
@@ -149,6 +176,9 @@ pub enum Command {
     Profile { action: &'static str, serial: String, name: String, quiet: bool },
     /// A new profile, from the defaults or as a copy of `source`, switched to.
     ProfileCreate { serial: String, name: String, source: Option<String> },
+    ProfileRename { serial: String, name: String, new_name: String, rules: crate::appwatch::Rules },
+    AudioProfileImport { serial: String, path: PathBuf },
+    AudioProfileExport { serial: String, name: String, path: PathBuf },
     MacroSet { serial: String, key: String, action: Value },
     MacroDelete { serial: String, key: String },
     MacroRecordStart { serial: String, key: String },
@@ -187,6 +217,7 @@ pub enum Then {
     Power,
     Keyboard,
     Audio,
+    MicrophoneTest,
     /// The onboard profile on screen.
     Buttons,
 }
@@ -201,7 +232,7 @@ pub fn spawn(shared: Shared, repaint: impl Fn() + Send + 'static) -> Sender<Comm
     std::thread::Builder::new()
         .name("daemon".into())
         .spawn(move || {
-            Worker { shared, client: None, battery_at: HashMap::new(), batteries: crate::batterylog::BatteryLog::load(), slow_at: None, repaint: Box::new(repaint) }.run(rx)
+            Worker { shared, client: None, battery_at: HashMap::new(), batteries: crate::batterylog::BatteryLog::load(), slow_at: None, eq_errors: HashMap::new(), repaint: Box::new(repaint) }.run(rx)
         })
         .expect("the worker thread starts");
     tx
@@ -214,6 +245,7 @@ struct Worker {
     /// The last real battery reading of each device.
     batteries: crate::batterylog::BatteryLog,
     slow_at: Option<Instant>,
+    eq_errors: HashMap<String, String>,
     repaint: Box<dyn Fn() + Send>,
 }
 
@@ -332,11 +364,11 @@ impl Worker {
             .collect();
         let rows = self.with(|c| c.call("devices.unsupported", json!({}))).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let row = |r: &Value| (r["pid"].as_u64().unwrap_or(0) as u16, r["product"].as_str().unwrap_or("").to_string());
-        let (unreachable, unsupported): (Vec<&Value>, Vec<&Value>) = rows.iter().partition(|r| r["reason"] == "windows");
         let mut shared = self.shared.lock().unwrap();
         shared.synapse = synapse;
-        shared.unsupported = unsupported.into_iter().map(row).collect();
-        shared.unreachable = unreachable.into_iter().map(row).collect();
+        shared.unsupported = rows.iter().filter(|r| r["reason"] != "windows" && r["reason"] != "receiver").map(row).collect();
+        shared.unreachable = rows.iter().filter(|r| r["reason"] == "windows").map(row).collect();
+        shared.receiver_required = rows.iter().filter(|r| r["reason"] == "receiver").map(row).collect();
     }
 
     fn poll_batteries(&mut self) {
@@ -522,6 +554,7 @@ impl Worker {
 
     fn read_power(&mut self, serial: &str, settings: bool) {
         let Some(caps) = self.caps(serial) else { return };
+        let mut read_idle = settings;
         if caps["battery"] == true {
             let level = self.with(|c| c.device(serial, "get_battery_level", vec![], None)).ok().and_then(|v| v.as_f64());
             let charging = self.with(|c| c.device(serial, "is_charging", vec![], None)).ok().and_then(|v| v.as_bool());
@@ -533,9 +566,16 @@ impl Worker {
                 }
                 self.shared.lock().unwrap().batteries = self.batteries.clone();
                 self.update(serial, |d| {
+                    let was_available = d.power_available();
                     d.battery = shown;
                     d.battery_seen = seen;
-                    d.charging = charging.or(d.charging);
+                    // This is the current power state, independent of whether
+                    // a current percentage is available. Do not retain an old
+                    // charging flag when the receiver stops answering.
+                    d.charging = charging;
+                    if caps["idle_time_requires_connection"] == true && d.power_available() && (!was_available || d.idle_time.is_none()) {
+                        read_idle = true;
+                    }
                 });
             }
             if settings {
@@ -544,7 +584,7 @@ impl Worker {
                 }
             }
         }
-        if settings && caps["idle_time"] == true {
+        if read_idle && caps["idle_time"] == true {
             if let Ok(idle) = self.with(|c| c.device(serial, "get_idle_time", vec![], None)) {
                 self.update(serial, |d| d.idle_time = idle.as_i64());
             }
@@ -563,6 +603,20 @@ impl Worker {
         }
     }
 
+    fn read_microphone_test(&mut self, serial: &str) {
+        if self.caps(serial).is_some_and(|caps| caps["audio"]["microphone_test"].is_object()) {
+            let state = match self.with(|c| c.device(serial, "get_microphone_test", vec![], None)) {
+                Ok(state) => state,
+                Err(error) => json!({ "state": "idle", "error": error.to_string() }),
+            };
+            self.update(serial, |d| {
+                if let Some(audio) = &mut d.audio {
+                    audio["microphone_test"] = state;
+                }
+            });
+        }
+    }
+
     fn read_keyboard(&mut self, serial: &str, caps: &Value) {
         if caps["game_mode"] == true {
             if let Ok(on) = self.with(|c| c.device(serial, "get_game_mode", vec![], None)) {
@@ -578,6 +632,12 @@ impl Worker {
 
     /// Read back what switching profiles changed on the device.
     fn after_switch(&mut self, serial: &str) {
+        if self.caps(serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+            self.read_audio(serial);
+            self.update(serial, |d| d.audio_profile_revision += 1);
+            self.load_persistence();
+            return;
+        }
         if let Some(caps) = self.caps(serial) {
             // A profile switches more than the lighting: the keyswitch mode,
             // DPI and polling rate, Snap Tap and the bindings.
@@ -614,7 +674,23 @@ impl Worker {
     fn read_profiles(&mut self, serial: &str) {
         if let Ok(list) = self.with(|c| c.call("profile.list", json!({ "serial": serial }))) {
             let rows = list.as_array().cloned().unwrap_or_default();
-            self.update(serial, |d| d.profiles = rows);
+            let changed = {
+                let shared = self.shared.lock().unwrap();
+                let active = rows.iter().find(|row| row["active"] == true).map(|row| &row["name"]);
+                shared.details.get(serial).is_some_and(|detail| {
+                    detail.caps.as_ref().is_some_and(|caps| caps["audio"]["profiles"] == true)
+                        && detail.profiles.iter().find(|row| row["active"] == true).map(|row| &row["name"]) != active
+                })
+            };
+            if changed {
+                self.read_audio(serial);
+            }
+            self.update(serial, |d| {
+                d.profiles = rows;
+                if changed {
+                    d.audio_profile_revision += 1;
+                }
+            });
         }
     }
 
@@ -639,6 +715,80 @@ impl Worker {
         }
     }
 
+    /// Rename only after the daemon agrees, and move the Studio application
+    /// links on the worker as well, so they are saved even when it is hidden.
+    fn rename_profile(&mut self, serial: &str, name: &str, new_name: &str, rules: crate::appwatch::Rules) -> Option<String> {
+        let result = self.with(|c| c.call("profile.rename", json!({"serial": serial, "name": name, "new_name": new_name})));
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                self.toast(error.to_string(), true);
+                return None;
+            }
+        };
+        let new_name = response["name"].as_str().unwrap_or(new_name).to_string();
+        let old_name = response["old_name"].as_str().unwrap_or(name);
+        let mut saved = rules.lock().unwrap();
+        let mut updated = saved.clone();
+        let mut warning = false;
+        if updated.rename_profile_links(serial, old_name, &new_name) {
+            if let Err(error) = updated.save_checked() {
+                let rollback = self.with(|c| c.call("profile.rename", json!({"serial": serial, "name": new_name, "new_name": old_name})));
+                if rollback.is_ok() {
+                    self.toast(tf("Could not save profile links: {}", &[&error]), true);
+                    return None;
+                }
+                // The profile was already renamed. Keep the matching rules in
+                // memory even if the second RPC or the settings write failed.
+                warning = true;
+                self.toast(tf("Profile renamed, but its links could not be saved: {}", &[&error]), true);
+            }
+            *saved = updated;
+        }
+        drop(saved);
+        // A rename is not an audio switch. Retain the current edit revision
+        // and any unapplied EQ drafts when refreshing the rows.
+        self.update(serial, |d| {
+            for row in &mut d.profiles {
+                if row["name"].as_str() == Some(old_name) {
+                    row["name"] = json!(new_name);
+                }
+            }
+        });
+        if !warning {
+            self.toast(tf("Profile renamed to “{}”", &[&new_name]), false);
+        }
+        Some(new_name)
+    }
+
+    fn import_audio_profile(&mut self, serial: &str, path: &Path) {
+        let document = match read_audio_profile(path) {
+            Ok(document) => document,
+            Err(error) => {
+                self.toast(tf("Could not read {}: {}", &[&path.display(), &error]), true);
+                return;
+            }
+        };
+        let result = self.with(|c| c.call("profile.import", json!({"serial": serial, "document": document})));
+        match result {
+            Ok(entry) => {
+                self.toast(tf("Profile “{}” imported", &[&entry["name"].as_str().unwrap_or_default()]), false);
+                self.read_profiles(serial);
+            }
+            Err(error) => self.toast(error.to_string(), true),
+        }
+    }
+
+    fn export_audio_profile(&mut self, serial: &str, name: &str, path: &Path) {
+        match self.with(|c| c.call("profile.export", json!({"serial": serial, "name": name}))) {
+            Ok(document) => match write_audio_profile(path, &document) {
+                Ok(()) => self.toast(tf("Profile “{}” exported to {}", &[&name, &path.display()]), false),
+                Err(error) => self.toast(tf("Could not export the profile: {}", &[&error]), true),
+            },
+            Err(error) => self.toast(error.to_string(), true),
+        }
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
             Command::Refresh => self.poll(),
@@ -652,7 +802,58 @@ impl Worker {
                 self.load_persistence();
                 self.load_device(&serial);
             }
-            Command::ReadAudio(serial) => self.read_audio(&serial),
+            Command::ReadAudio(serial) => {
+                if self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    self.read_profiles(&serial);
+                }
+                self.read_audio(&serial);
+            }
+            Command::AudioProfileCall { serial, method, argument, revision } => {
+                if self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    self.read_profiles(&serial);
+                }
+                let current = self.shared.lock().unwrap().details.get(&serial)
+                    .map_or(0, |detail| detail.audio_profile_revision);
+                if current == revision {
+                    self.handle(Command::Call { serial, method, args: vec![argument], zone: None, then: Then::Audio });
+                }
+            }
+            Command::PlaybackEqOverride { serial, settings, sampled_at } => {
+                // A slow worker can accumulate foreground observations. Never
+                // renew an override using an already stale observation.
+                if sampled_at.elapsed() > Duration::from_secs(3) {
+                    return;
+                }
+                if !self.caps(&serial).is_some_and(|caps| caps["audio"]["playback_eq_by_app"] == true) {
+                    return;
+                }
+                match self.with(|c| c.device(&serial, "set_playback_eq_override", vec![json!(settings)], None)) {
+                    Ok(changed) => {
+                        self.eq_errors.remove(&serial);
+                        if changed == true {
+                            self.read_audio(&serial);
+                        }
+                    }
+                    Err(error) => {
+                        // One notification per persistent error, not one per
+                        // heartbeat while APO is missing or unavailable.
+                        let message = error.to_string();
+                        if self.eq_errors.get(&serial) != Some(&message) {
+                            self.eq_errors.insert(serial, message.clone());
+                            self.toast(message, true);
+                        }
+                    }
+                }
+            }
+            Command::ReadMicrophoneTest(serial) => self.read_microphone_test(&serial),
+            Command::ClearMicrophoneTest(serial) => {
+                // Automatic cleanup on leaving the panel. A disconnected
+                // receiver has already discarded its in-memory recording.
+                if self.with(|c| c.device(&serial, "set_microphone_test", vec![json!("clear")], None)).is_ok() {
+                    // Refresh without renewing the foreground recording lease.
+                    self.read_audio(&serial);
+                }
+            }
             Command::Call { serial, method, args, zone, then } => {
                 let result = self.with(|c| c.device(&serial, &method, args, zone.as_deref()));
                 self.report(&result, None);
@@ -673,6 +874,7 @@ impl Worker {
                         (Then::Power, _) => self.read_power(&serial, true),
                         (Then::Keyboard, Some(caps)) => self.read_keyboard(&serial, &caps),
                         (Then::Audio, _) => self.read_audio(&serial),
+                        (Then::MicrophoneTest, _) => self.read_microphone_test(&serial),
                         _ => {}
                     }
                 }
@@ -715,6 +917,20 @@ impl Worker {
                 }
             }
             Command::Profile { action, serial, name, quiet } => {
+                if quiet && action == "load" && self.caps(&serial).is_some_and(|caps| caps["audio"]["profiles"] == true) {
+                    // A foreground request may have been queued just before its
+                    // profile was renamed. The watcher will see the new link.
+                    let exists = self.shared.lock().unwrap().details.get(&serial)
+                        .is_some_and(|d| d.profiles.iter().any(|row| row["name"].as_str().is_some_and(|p| p.to_lowercase() == name.to_lowercase())));
+                    if !exists {
+                        self.read_profiles(&serial);
+                        let exists = self.shared.lock().unwrap().details.get(&serial)
+                            .is_some_and(|d| d.profiles.iter().any(|row| row["name"].as_str().is_some_and(|p| p.to_lowercase() == name.to_lowercase())));
+                        if !exists {
+                            return;
+                        }
+                    }
+                }
                 let method = format!("profile.{action}");
                 let result = self.with(|c| c.call(&method, json!({ "serial": serial, "name": name })));
                 let text = match action {
@@ -741,6 +957,13 @@ impl Worker {
                 // switched to half way, and the page should show what is there.
                 self.after_switch(&serial);
             }
+            Command::ProfileRename { serial, name, new_name, rules } => {
+                let new_name = self.rename_profile(&serial, &name, &new_name, rules);
+                self.read_profiles(&serial);
+                self.shared.lock().unwrap().profile_rename = Some(ProfileRenameResult { serial, old_name: name, new_name });
+            }
+            Command::AudioProfileImport { serial, path } => self.import_audio_profile(&serial, &path),
+            Command::AudioProfileExport { serial, name, path } => self.export_audio_profile(&serial, &name, &path),
             Command::MacroSet { serial, key, action } => {
                 let result = self.with(|c| c.call("macro.set", json!({ "serial": serial, "key": key, "action": action })));
                 self.report(&result, Some(tf("{} saved", &[&key])));
@@ -963,6 +1186,35 @@ pub fn args(values: &[i64]) -> Vec<Value> {
     values.iter().map(|v| json!(v)).collect()
 }
 
+/// Portable profile files carry only a small, bounded JSON settings document.
+const MAX_AUDIO_PROFILE_BYTES: u64 = 64 * 1024;
+
+fn read_audio_profile(path: &Path) -> Result<Value, String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(|error| error.to_string())?
+        .take(MAX_AUDIO_PROFILE_BYTES + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_AUDIO_PROFILE_BYTES {
+        return Err(t("Audio profile file is too large").into());
+    }
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).map_err(|error| error.to_string())
+}
+
+/// The selected file is replaced only after its complete new content is on
+/// disk. Use a unique sibling so an unrelated .partial file cannot be lost.
+fn write_audio_profile(path: &Path, document: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(document).map_err(std::io::Error::other)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let temporary = path.with_file_name(format!(".openrazer-profile-{}-{stamp}.partial", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
 /// Whether the mouse is now on another profile than the one the page last read.
 fn profile_switched(onboard: &Value, now: Option<i64>) -> bool {
     now.is_some() && onboard["profiles"]["active"].as_i64() != now
@@ -979,5 +1231,50 @@ mod onboard_tests {
         assert!(!profile_switched(&onboard, Some(1)));
         // Firmware that cannot tell, or a read that failed: nothing to follow.
         assert!(!profile_switched(&onboard, None));
+    }
+
+    #[test]
+    fn headset_power_state_is_independent_of_cached_battery_level() {
+        let mut detail = Detail { battery: Some(50.0), battery_seen: Some(100), ..Default::default() };
+        assert!(!detail.power_available());
+        detail.charging = Some(true);
+        assert!(detail.power_available());
+        detail.charging = None;
+        detail.battery_seen = None;
+        assert!(detail.power_available());
+        detail.battery = None;
+        assert!(!detail.power_available());
+    }
+}
+
+#[cfg(test)]
+mod audio_profile_file_tests {
+    use super::*;
+
+    #[test]
+    fn audio_profile_json_files_round_trip_and_reject_large_or_broken_input() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("openrazer-profile-test-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("test.json");
+        let other = folder.join("test.partial");
+        std::fs::write(&other, "unrelated file").unwrap();
+        let doc = json!({"format": "openrazer-audio-profile", "version": 1, "name": "Música", "audio": {"playback_volume": 42}});
+        write_audio_profile(&path, &doc).unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), doc);
+        let updated = json!({"name": "Updated"});
+        write_audio_profile(&path, &updated).unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), updated);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "unrelated file");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::write(&path, b"\xef\xbb\xbf{\"name\":\"BOM\"}").unwrap();
+        assert_eq!(read_audio_profile(&path).unwrap(), json!({"name": "BOM"}));
+        std::fs::write(&path, b"{").unwrap();
+        assert!(read_audio_profile(&path).is_err());
+        std::fs::write(&path, vec![b' '; MAX_AUDIO_PROFILE_BYTES as usize + 1]).unwrap();
+        assert!(read_audio_profile(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&other).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
     }
 }

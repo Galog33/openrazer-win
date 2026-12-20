@@ -3,7 +3,7 @@
 //! settings of the chosen tab in titled panels.
 
 use super::app::{draw_picture, kind_label, scroll, App};
-use crate::settings::AppRule;
+use crate::settings::{same_target, target_label, AppRule, GameTarget};
 use crate::worker::{Command, Device, Snapshot, Then};
 use egui::{vec2, Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke};
 use openrazer_studio_core::theme::{self, icon, ACCENT, BORDER, SURFACE_HI, TEXT, TEXT_DIM, TEXT_FAINT};
@@ -21,6 +21,7 @@ pub enum Tab {
     Performance,
     Lighting,
     Sound,
+    Enhancements,
     Power,
     Profiles,
     Keys,
@@ -33,6 +34,7 @@ impl Tab {
             Tab::Performance => t("Performance"),
             Tab::Lighting => t("Lighting"),
             Tab::Sound => t("Sound"),
+            Tab::Enhancements => t("Enhancements"),
             Tab::Power => t("Power"),
             Tab::Profiles => t("Profiles"),
             Tab::Keys => t("Keys"),
@@ -44,6 +46,7 @@ impl Tab {
         match name {
             "lighting" => Tab::Lighting,
             "sound" => Tab::Sound,
+            "enhancements" => Tab::Enhancements,
             "power" => Tab::Power,
             "profiles" => Tab::Profiles,
             "keys" => Tab::Keys,
@@ -53,10 +56,18 @@ impl Tab {
     }
 }
 
+struct RenameDraft {
+    serial: String,
+    original: String,
+    name: String,
+    pending: bool,
+}
+
 #[derive(Default)]
 pub struct DeviceUi {
     pub tab: Tab,
     pub profile_name: String,
+    renaming: Option<RenameDraft>,
     /// The profile being copied, as (serial, profile), and the name the copy
     /// is to have.
     pub duplicating: Option<(String, String)>,
@@ -68,13 +79,36 @@ pub struct DeviceUi {
     /// The profile an app is being chosen for.
     pub linking: Option<String>,
     pub app_name: String,
+    pub eq_app_name: String,
+    pub eq_app_preset: String,
+    pub eq_game: Option<GameTarget>,
+    pub library: super::game_library::Library,
+    pub eq_library_open: bool,
+    /// Receiver whose playback and microphone EQs are open over Home.
+    pub quick_eq: Option<String>,
+    profile_library_open: bool,
     apps: Vec<String>,
-    /// When the sound page last asked the headset how it stands.
+    /// When a visible audio page or Home last requested audio status.
     pub audio_read: Option<std::time::Instant>,
+    /// Dedicated foreground progress reads renew the short recording lease.
+    pub microphone_test_read: Option<std::time::Instant>,
+    pub microphone_test_owner: Option<String>,
     /// The onboard button being changed on the Buttons tab.
     pub onboard_edit: Option<super::onboard::ButtonEdit>,
     /// The Buttons tab shows the Hypershift layer rather than the normal one.
     pub onboard_hypershift: bool,
+}
+
+impl DeviceUi {
+    pub fn profile_rename_finished(&mut self, result: &crate::worker::ProfileRenameResult) {
+        if let Some(draft) = self.renaming.as_mut().filter(|draft| draft.serial == result.serial && draft.original == result.old_name) {
+            if result.new_name.is_some() {
+                self.renaming = None;
+            } else {
+                draft.pending = false;
+            }
+        }
+    }
 }
 
 /// The labels of the scroll wheel's modes, in the order the device numbers them.
@@ -252,11 +286,12 @@ fn sensor(ui: &mut egui::Ui, caps: &serde_json::Value, serial: &str, edit: &mut 
     }
 }
 
-/// A profile is lighting, DPI, polling rate and the keyswitch mode: a device
+/// A profile holds lighting, performance or audio settings: a device
 /// with none of them has nothing to put in one.
 fn keeps_profiles(caps: Option<&serde_json::Value>) -> bool {
     !caps.is_some_and(|c| {
-        c["zones"].as_object().is_some_and(|z| z.is_empty()) && !["dpi", "poll_rate", "keyswitch_optimization"].iter().any(|key| c[*key] == true)
+        c["audio"]["profiles"] != true && c["zones"].as_object().is_some_and(|z| z.is_empty())
+            && !["dpi", "poll_rate", "keyswitch_optimization"].iter().any(|key| c[*key] == true)
     })
 }
 
@@ -265,16 +300,24 @@ fn tabs_for(device: &Device, snap: &Snapshot) -> Vec<Tab> {
     let caps = detail.and_then(|d| d.caps.as_ref());
     let mut tabs = vec![];
     if let Some(caps) = caps {
+        let has_power = caps["battery"] == true || caps["idle_time"] == true;
+        let has_audio = caps["audio"].is_object();
+        if has_audio && has_power {
+            tabs.push(Tab::Power);
+        }
         if caps["dpi"] == true || caps["poll_rate"] == true || caps["keyswitch_optimization"] == true || caps["scroll_mode"] == true || caps["sensor"].is_object() || super::snaptap::shown_on(device) {
             tabs.push(Tab::Performance);
         }
         if caps["zones"].as_object().is_some_and(|z| !z.is_empty()) {
             tabs.push(Tab::Lighting);
         }
-        if caps["audio"].is_object() {
+        if has_audio {
             tabs.push(Tab::Sound);
         }
-        if caps["battery"] == true || caps["idle_time"] == true {
+        if caps["audio"]["host_enhancements"].is_object() {
+            tabs.push(Tab::Enhancements);
+        }
+        if !has_audio && has_power {
             tabs.push(Tab::Power);
         }
     }
@@ -299,8 +342,8 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     header(app, ui, &device, snap);
     let tabs = tabs_for(&device, snap);
     if !tabs.contains(&app.device_ui.tab) {
-        // Ask for Lighting on a device whose zones are still loading, and get it once they are.
-        if !(matches!(app.device_ui.tab, Tab::Lighting | Tab::Sound) && snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_none()) {
+        // Wait for capabilities before falling back to the device's first tab.
+        if snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_some() {
             app.device_ui.tab = tabs[0];
         }
     }
@@ -316,6 +359,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         match app.device_ui.tab {
             Tab::Performance => performance(app, ui, &device, snap),
             Tab::Sound => super::audio::page(app, ui, &device, snap),
+            Tab::Enhancements => super::audio::enhancements_page(app, ui, &device, snap),
             Tab::Power => power(app, ui, &device, snap),
             Tab::Profiles => profiles(app, ui, &device, snap),
             Tab::Keys => {
@@ -328,7 +372,14 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             Tab::Lighting => {}
         }
     });
+    if app.device_ui.tab == Tab::Sound && app.device_ui.eq_library_open {
+        if let Some(game) = app.device_ui.library.dialog(ui.ctx(), &mut app.device_ui.eq_library_open) {
+            app.device_ui.eq_app_name = game.exe();
+            app.device_ui.eq_game = Some(game);
+        }
+    }
     link_app_dialog(app, ui);
+    rename_profile_dialog(app, ui, snap);
 }
 
 /// The groups of a tab: side by side when `two`, else one column as wide as
@@ -658,7 +709,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapsho
 
 /// "Charged to 98%, 3 h ago", while it isn't charging again.
 fn last_charged(device: &Device, snap: &Snapshot) -> Option<String> {
-    let charging = snap.details.get(&device.serial).is_some_and(|d| d.charging == Some(true) && d.battery_seen.is_none());
+    let charging = snap.details.get(&device.serial).is_some_and(|d| d.charging == Some(true));
     let charge = snap.batteries.charges.get(&super::battery::key(snap, device)).filter(|_| !charging)?;
     charge.text(crate::batterylog::now())
 }
@@ -684,10 +735,12 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                         ui.label(RichText::new(format!("{level:.0}%")).font(theme::heavy(40.0)).color(colour));
                         ui.vertical(|ui| {
                             ui.add_space(12.0);
-                            match detail.battery_seen {
-                                Some(at) => ui.label(RichText::new(tf("last reported {}", &[&crate::batterylog::ago(at, crate::batterylog::now())])).color(TEXT_FAINT)),
-                                None => ui.label(RichText::new(if charging { t("charging") } else { t("on battery") }).color(TEXT_DIM)),
-                            };
+                            if charging || detail.battery_seen.is_none() {
+                                ui.label(RichText::new(if charging { t("charging") } else { t("on battery") }).color(TEXT_DIM));
+                            }
+                            if let Some(at) = detail.battery_seen {
+                                ui.label(RichText::new(tf("last reported {}", &[&crate::batterylog::ago(at, crate::batterylog::now())])).color(TEXT_FAINT));
+                            }
                         });
                     });
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
@@ -699,6 +752,9 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                     }
                 }
                 None => {
+                    if detail.charging == Some(true) {
+                        ui.label(widgets::dim(t("charging")));
+                    }
                     ui.label(widgets::dim(t("Not reported yet.")));
                 }
             });
@@ -720,20 +776,24 @@ fn power(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                         Some(longest) => (0.0..=longest, 1.0, 0, t("Minutes without use before the headset switches off; 0 keeps it on.")),
                         None => (1.0..=15.0, 0.5, 1, t("Minutes without use before the device sleeps.")),
                     };
+                    let can_change = caps["idle_time_requires_connection"] != true || detail.power_available();
+                    let hint = if can_change { hint } else { t("Switch the headset on to change its sleep timer.") };
                     g.field(t("Turn off after"), hint, |ui| {
                         let mut seconds = None;
-                        if choices.is_empty() {
-                            if widgets::slider_field(ui, ("idle", &serial), &mut minutes, range, step, decimals, t("min"), 88.0) {
-                                seconds = Some((minutes * 60.0).round() as i64);
+                        ui.add_enabled_ui(can_change, |ui| {
+                            if choices.is_empty() {
+                                if widgets::slider_field(ui, ("idle", &serial), &mut minutes, range, step, decimals, t("min"), 88.0) {
+                                    seconds = Some((minutes * 60.0).round() as i64);
+                                }
+                            } else {
+                                let options: Vec<(i64, String)> = choices.iter().map(|&s| (s, if s == 0 { t("Off").to_string() } else { (s / 60).to_string() })).collect();
+                                let mut chosen = (minutes * 60.0).round() as i64;
+                                if widgets::segmented(ui, &options, &mut chosen) {
+                                    minutes = chosen as f64 / 60.0;
+                                    seconds = Some(chosen);
+                                }
                             }
-                        } else {
-                            let options: Vec<(i64, String)> = choices.iter().map(|&s| (s, if s == 0 { t("Off").to_string() } else { (s / 60).to_string() })).collect();
-                            let mut chosen = (minutes * 60.0).round() as i64;
-                            if widgets::segmented(ui, &options, &mut chosen) {
-                                minutes = chosen as f64 / 60.0;
-                                seconds = Some(chosen);
-                            }
-                        }
+                        });
                         if let Some(seconds) = seconds {
                             edit.idle_minutes = Some(minutes as f32);
                             later.push((format!("idle:{serial}"), Command::Call { serial: serial.clone(), method: "set_idle_time".into(), args: vec![json!(seconds)], zone: None, then: Then::Power }));
@@ -801,6 +861,8 @@ pub fn profile_switcher(app: &mut App, ui: &mut egui::Ui, device: &Device, snap:
 
 fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let serial = device.serial.clone();
+    let audio_profiles = snap.details.get(&serial).and_then(|d| d.caps.as_ref())
+        .is_some_and(|caps| caps["audio"]["profiles"] == true);
     let profiles = snap.details.get(&serial).map(|d| d.profiles.clone()).unwrap_or_default();
     let form = &mut app.device_ui;
     if form.creating && has_profile(&profiles, &form.profile_name) {
@@ -815,7 +877,11 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
     widgets::columns(ui, 0.4, TWO_COLUMNS, |ui, column| {
         if column == 0 {
             widgets::group(ui, t("New profile"), |g| {
-                g.intro(t("A device's first profile keeps what it has now; later ones start from the default settings, with no button bindings and Snap Tap off. Changes to the active profile, bindings included, are kept as you make them. Up to ten per device."));
+                g.intro(if audio_profiles {
+                    t("The first profile saves your current audio settings. New profiles keep the current input and output levels, with flat EQ, sidetone and effects off. Applied audio changes are saved in the active profile. Up to ten profiles.")
+                } else {
+                    t("A device's first profile keeps what it has now; later ones start from the default settings, with no button bindings and Snap Tap off. Changes to the active profile, bindings included, are kept as you make them. Up to ten per device.")
+                });
                 g.custom(|ui| ui.horizontal(|ui| {
                     let name = app.device_ui.profile_name.trim().to_string();
                     let save_width = 136.0;
@@ -832,6 +898,19 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     }
                 }));
             });
+            if audio_profiles {
+                widgets::group(ui, t("Profile files"), |g| {
+                    g.intro(t("Import a saved audio profile without applying it. If its name is already in use, a numbered copy is created."));
+                    g.custom(|ui| {
+                        if ui.add(Button::secondary(t("Import profile")).icon(icon::DOWNLOAD).enabled(profiles.len() < 10)).clicked() {
+                            if let Some(path) = rfd::FileDialog::new().set_title(t("Import profile")).add_filter(t("OpenRazer audio profile"), &["json"]).pick_file() {
+                                app.flush_device(&serial);
+                                app.send(Command::AudioProfileImport { serial: serial.clone(), path });
+                            }
+                        }
+                    });
+                });
+            }
             widgets::group(ui, t("Switching by app"), |g| {
                 let mut auto = app.settings.auto_switch;
                 if g.switch(t("Switch profiles by app"), t("Link a profile to a game or app, and it is applied whenever that app is in front."), &mut auto) {
@@ -854,14 +933,14 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 }
                 // A row each, between the group's hairlines: no box in a box.
                 for profile in &profiles {
-                    g.custom(|ui| profile_row(app, ui, &serial, profile, &profiles));
+                    g.custom(|ui| profile_row(app, ui, &serial, profile, &profiles, audio_profiles));
                 }
             },
         );
     });
 }
 
-fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value]) {
+fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value], audio_profiles: bool) {
     let name = profile["name"].as_str().unwrap_or_default().to_string();
     let saved = profile["saved"].as_str().unwrap_or_default();
     let is_default = app.settings.default_profiles.get(serial) == Some(&name);
@@ -921,23 +1000,39 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
         // The apps that switch to it.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            let linked: Vec<String> = app.settings.app_rules.iter().filter(|r| r.serial == serial && r.profile == name).map(|r| r.exe.clone()).collect();
+            let linked: Vec<AppRule> = app.settings.app_rules.iter().filter(|r| r.serial == serial && r.profile == name).cloned().collect();
             ui.label(widgets::faint(if linked.is_empty() { t("No app linked") } else { t("Linked apps:") }));
-            for exe in &linked {
+            for rule in &linked {
                 Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin { left: 8, right: 2, top: 1, bottom: 1 }).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         widgets::icon(ui, icon::APP, 11.0, TEXT_DIM);
-                        ui.label(RichText::new(exe).size(12.5).color(TEXT));
+                        ui.label(RichText::new(target_label(&rule.exe, rule.game.as_ref())).size(12.5).color(TEXT));
                         if ui.add(IconButton::new(icon::CLOSE, t("Unlink")).size(20.0)).clicked() {
-                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && &r.exe == exe));
+                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && same_target(&r.exe, r.game.as_ref(), &rule.exe, rule.game.as_ref())));
                             app.save_settings();
                         }
                     });
                 });
             }
+            if audio_profiles {
+                if ui.add(Button::ghost(t("Rename")).icon(icon::EDIT).small()).clicked() {
+                    app.device_ui.renaming = Some(RenameDraft { serial: serial.into(), original: name.clone(), name: name.clone(), pending: false });
+                }
+                if ui.add(Button::ghost(t("Export profile")).icon(icon::SAVE).small()).clicked() {
+                    let safe: String = name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' { ch } else { '_' }).collect();
+                    if let Some(path) = rfd::FileDialog::new().set_title(t("Export profile"))
+                        .set_file_name(format!("openrazer-{safe}.json"))
+                        .add_filter(t("OpenRazer audio profile"), &["json"]).save_file()
+                    {
+                        app.flush_device(serial);
+                        app.send(Command::AudioProfileExport { serial: serial.into(), name: name.clone(), path });
+                    }
+                }
+            }
             if ui.add(Button::ghost(t("Link an app")).icon(icon::LINK).small()).clicked() {
                 app.device_ui.linking = Some(name.clone());
+                app.device_ui.profile_library_open = false;
                 app.device_ui.apps = openrazer_studio_core::process::windowed_apps();
                 app.device_ui.app_name.clear();
             }
@@ -967,19 +1062,67 @@ fn duplicate_row(app: &mut App, ui: &mut egui::Ui, serial: &str, source: &str, p
     });
 }
 
+/// Show a modal while renaming, so link edits cannot race a pending rename.
+fn rename_profile_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    let Some(draft) = app.device_ui.renaming.as_mut() else { return };
+    let mut request = None;
+    let mut cancel = false;
+    let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
+    let modal = egui::Modal::new(egui::Id::new("rename-audio-profile")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(420.0);
+        ui.spacing_mut().item_spacing.y = 12.0;
+        ui.label(RichText::new(tf("Rename “{}”", &[&draft.original])).font(theme::bold(17.0)).color(TEXT));
+        widgets::help(ui, t("Your audio settings and linked apps stay with the profile."));
+        ui.add_enabled_ui(!draft.pending, |ui| {
+            let field = widgets::text_field(ui, &mut draft.name, t("New profile name"), ui.available_width());
+            let name = draft.name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let taken = snap.details.get(&draft.serial).is_some_and(|detail| {
+                detail.profiles.iter().any(|row| row["name"].as_str().is_some_and(|existing| {
+                    existing.to_lowercase() != draft.original.to_lowercase() && existing.to_lowercase() == name.to_lowercase()
+                }))
+            });
+            let valid = !name.is_empty() && name.chars().count() <= 32 && name != draft.original && !taken;
+            let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if (ui.add(Button::primary(t("Rename")).enabled(valid)).clicked() || enter) && valid {
+                    request = Some((draft.serial.clone(), draft.original.clone(), name));
+                }
+                cancel = ui.add(Button::secondary(t("Cancel"))).clicked();
+            });
+        });
+    });
+    if !draft.pending && (cancel || modal.should_close()) {
+        app.device_ui.renaming = None;
+    } else if let Some((serial, original, name)) = request {
+        draft.pending = true;
+        app.rename_audio_profile(&serial, &original, name);
+    }
+}
+
 /// Choosing the app a profile follows -- one on screen now, a typed name, or
 /// a file -- in a dialog over the page.
 fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
     let Some(profile) = app.device_ui.linking.clone() else { return };
     let Some(serial) = app.selected.clone() else { return };
-    let mut chosen: Option<String> = None;
+    let mut chosen: Option<(String, Option<GameTarget>)> = None;
     let mut cancel = false;
     let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
     let modal = egui::Modal::new(egui::Id::new("link-app")).frame(frame).show(ui.ctx(), |ui| {
-        ui.set_width(500.0);
+        ui.set_width(if app.device_ui.profile_library_open { 680.0 } else { 500.0 });
         ui.spacing_mut().item_spacing.y = 10.0;
         ui.label(RichText::new(tf("Link an app to “{}”", &[&profile])).font(theme::bold(17.0)).color(TEXT));
         widgets::help(ui, t("Whenever this app is in front, the profile is applied."));
+        if app.device_ui.profile_library_open {
+            if let Some(game) = app.device_ui.library.picker(ui) {
+                chosen = Some((game.exe(), Some(game)));
+            }
+            if ui.add(Button::secondary(t("Back"))).clicked() { app.device_ui.profile_library_open = false; }
+            return;
+        }
+        if ui.add(Button::secondary(t("Game library")).icon(icon::GAME)).clicked() {
+            app.device_ui.profile_library_open = true;
+            app.device_ui.library.open(ui.ctx());
+        }
         ui.label(RichText::new(t("Apps open now")).font(theme::bold(13.5)).color(TEXT));
         egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -990,7 +1133,7 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
                 }
                 for exe in apps {
                     if ui.add(Button::secondary(&exe).icon(icon::APP).small()).clicked() {
-                        chosen = Some(exe);
+                        chosen = Some((exe, None));
                     }
                 }
             });
@@ -1000,11 +1143,11 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
             widgets::text_field(ui, &mut app.device_ui.app_name, "game.exe", ui.available_width() - 200.0);
             let name = app.device_ui.app_name.trim().to_lowercase();
             if ui.add(Button::secondary(t("Add")).width(84.0).enabled(!name.is_empty())).clicked() {
-                chosen = Some(name);
+                chosen = Some((name, None));
             }
             if ui.add(Button::secondary(t("Browse")).icon(icon::FOLDER).width(100.0)).clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter(t("Programs"), &["exe"]).set_title(t("Which program switches to this profile?")).pick_file() {
-                    chosen = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+                    chosen = path.file_name().map(|n| (n.to_string_lossy().to_lowercase(), None));
                 }
             }
         });
@@ -1019,14 +1162,16 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
     if modal.should_close() {
         cancel = true;
     }
-    if let Some(exe) = chosen {
+    if let Some((exe, game)) = chosen {
         // One profile per app and device: a new link replaces an old one.
-        app.settings.app_rules.retain(|r| !(r.serial == serial && r.exe.eq_ignore_ascii_case(&exe)));
-        app.settings.app_rules.push(AppRule { exe, serial: serial.clone(), profile });
+        app.settings.app_rules.retain(|r| !(r.serial == serial && same_target(&r.exe, r.game.as_ref(), &exe, game.as_ref())));
+        app.settings.app_rules.push(AppRule { exe, game, serial: serial.clone(), profile });
         app.device_ui.linking = None;
+        app.device_ui.profile_library_open = false;
         app.save_settings();
     } else if cancel {
         app.device_ui.linking = None;
+        app.device_ui.profile_library_open = false;
     }
 }
 
@@ -1034,7 +1179,19 @@ fn link_app_dialog(app: &mut App, ui: &mut egui::Ui) {
 
 fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
     let caps = snap.details.get(&device.serial).and_then(|d| d.caps.clone()).unwrap_or_default();
-    widgets::columns(ui, 0.55, TWO_COLUMNS, |ui, column| {
+    let features: Vec<&str> = [
+        ("dpi", t("DPI")),
+        ("dpi_stages", t("DPI stages")),
+        ("poll_rate", t("Polling rate")),
+        ("game_mode", t("Game mode")),
+        ("keyswitch_optimization", t("Keyswitch optimization")),
+        ("dedicated_macro_keys", t("Macro keys")),
+        ("custom_frame", t("Per-key lighting")),
+        ("software_effects", t("Live effects")),
+        ("scroll_mode", t("Scroll modes")),
+    ].into_iter().filter_map(|(key, name)| (caps[key] == true).then_some(name)).collect();
+    let zones = caps["zones"].as_object().filter(|z| !z.is_empty());
+    tab_columns(ui, !features.is_empty() || zones.is_some(), 0.55, |ui, column| {
         if column == 0 {
             widgets::group(ui, t("Details"), |g| {
                 if device.images.len() > 1 {
@@ -1093,33 +1250,20 @@ fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
             });
             return;
         }
-        widgets::group(ui, t("What it can do"), |g| {
-            g.custom(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    let flags = [
-                        ("dpi", t("DPI")),
-                        ("dpi_stages", t("DPI stages")),
-                        ("poll_rate", t("Polling rate")),
-                        ("battery", t("Battery")),
-                        ("idle_time", t("Sleep timer")),
-                        ("game_mode", t("Game mode")),
-                        ("keyswitch_optimization", t("Keyswitch optimization")),
-                        ("dedicated_macro_keys", t("Macro keys")),
-                        ("custom_frame", t("Per-key lighting")),
-                        ("software_effects", t("Live effects")),
-                        ("scroll_mode", t("Scroll modes")),
-                    ];
-                    for (key, name) in flags {
-                        if caps[key] == true {
+        if !features.is_empty() {
+            widgets::group(ui, t("What it can do"), |g| {
+                g.custom(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for name in &features {
                             widgets::chip(ui, name);
                         }
-                    }
+                    });
                 });
             });
-        });
+        }
         // A device with no lighting has no heading for it either.
-        if let Some(zones) = caps["zones"].as_object().filter(|z| !z.is_empty()) {
+        if let Some(zones) = zones {
             widgets::group(ui, t("Lighting zones"), |g| {
                 let facts: Vec<(&str, String)> = zones
                     .iter()

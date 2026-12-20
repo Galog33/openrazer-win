@@ -13,13 +13,13 @@ from ..client import DaemonUnavailable, DeviceManager
 from ..client.rpc import RpcClient, is_daemon_running
 from ..core.device import DeviceError
 from ..core.transport import (
-    is_barracuda_interface, is_blackshark_interface, is_blackshark_v3x_interface,
+    is_barracuda_interface, is_blackshark_2020_interface, is_blackshark_interface, is_blackshark_v3x_interface,
 )
 from ..daemon.protocol import METHOD_NOT_FOUND, RpcError, endpoint_path
 from ..devices.database import get_database
 from ..devices.recipes import NotSupported
 from ..hid.base import HidError
-from ..protocol import barracuda, blackshark_v3x
+from ..protocol import barracuda, blackshark_2020, blackshark_v3x
 
 COLOURS = {
     'red': (255, 0, 0), 'green': (0, 255, 0), 'blue': (0, 0, 255),
@@ -124,6 +124,16 @@ Examples:
   openrazer-win headset eq game          flat, game, music, movie or custom;
                                          on the V3 X: default, game, music, movie
   openrazer-win headset eq off
+  openrazer-win headset output-eq game  Windows EQ via Equalizer APO
+  openrazer-win headset mic-eq broadcast
+  openrazer-win headset mic-eq off      turn off just the microphone EQ
+  openrazer-win headset bass-boost 50   playback effect strength (0-100)
+  openrazer-win headset voice-clarity on
+  openrazer-win headset normalization 70
+  openrazer-win headset mic-clarity 50
+  openrazer-win headset mic-normalization 70
+  openrazer-win headset voice-gate 50   microphone threshold (0-100)
+  openrazer-win headset mic-noise-suppression 70
   openrazer-win headset eq -3,0,0,0,0,0,0,2,3,3
                                          your own curve: ten bands, -9 to 6 dB;
                                          on the V3 X it is the curve of the preset
@@ -1012,19 +1022,42 @@ def _show_headset(device) -> None:
     if not audio['connected']:
         print('  switched off, or out of range of its receiver')
         return
-    print('  battery     {0}%{1}'.format(
-        device.battery_level, ' (charging)' if device.is_charging else ''))
+    charging = device.is_charging
+    try:
+        level = device.battery_level
+    except (DeviceError, RpcError):
+        if not charging:
+            raise
+        print('  battery     charging (percentage unavailable)')
+    else:
+        print('  battery     {0}%{1}'.format(level, ' (charging)' if charging else ''))
     # Not every headset has every setting: one it lacks is not in what it reports.
     if 'microphone_muted' in audio:
         print('  microphone  {0}'.format('muted' if audio['microphone_muted'] else 'on'))
+    if 'microphone_volume' in audio:
+        print('  mic volume  {0}%'.format(audio['microphone_volume']))
+    if 'playback_volume' in audio:
+        print('  output volume  {0}%'.format(audio['playback_volume']))
     if 'sidetone' in audio:
-        print('  sidetone    {0}'.format(
-            'level {0}'.format(audio['sidetone_level']) if audio['sidetone'] else 'off'))
-    print('  equalizer   {0}'.format(
-        audio['equalizer_preset'] if audio.get('equalizer', True) else 'off'))
-    per_preset = device.capabilities['audio'].get('equalizer_curve_per_preset')
-    print('  {0}   {1}'.format('its curve' if per_preset else 'custom EQ',
-                             ' '.join(str(g) for g in audio['equalizer_bands'])))
+        value = 'level {0}'.format(audio['sidetone_level']) if audio['sidetone'] else 'off'
+        if device.capabilities['audio'].get('sidetone_readback') is False:
+            value += ' (last requested value or initial default)'
+        print('  sidetone    {0}'.format(value))
+    if 'equalizer_preset' in audio:
+        print('  equalizer   {0}'.format(
+            audio['equalizer_preset'] if audio.get('equalizer', True) else 'off'))
+        per_preset = device.capabilities['audio'].get('equalizer_curve_per_preset')
+        print('  {0}   {1}'.format('its curve' if per_preset else 'custom EQ',
+                                 ' '.join(str(g) for g in audio['equalizer_bands'])))
+    for direction, state in audio.get('host_equalizer', {}).items():
+        if state['status'] != 'ready':
+            print('  {0} EQ  Equalizer APO setup required'.format(direction))
+        else:
+            print('  {0} EQ  {1} ({2})'.format(direction, state['preset'] if state['enabled'] else 'off',
+                                                 ' '.join(str(gain) for gain in state['bands'])))
+            for name, effect in state.get('enhancements', {}).items():
+                print('    {0}: {1}'.format(name.replace('_', ' '),
+                                           '{0}%'.format(effect['strength']) if effect['enabled'] else 'off'))
     for key, label in (('do_not_disturb', 'do not disturb'),
                        ('microphone_noise_cancelling', 'noise cancelling'),
                        ('power_saving', 'power saving')):
@@ -1042,6 +1075,17 @@ def _on_off(value: Optional[str]) -> bool:
     raise CliError('say on or off')
 
 
+HOST_EFFECT_SETTINGS = {
+    'bass-boost': ('playback', 'bass_boost'),
+    'voice-clarity': ('playback', 'voice_clarity'),
+    'normalization': ('playback', 'normalization'),
+    'mic-clarity': ('microphone', 'voice_clarity'),
+    'mic-normalization': ('microphone', 'normalization'),
+    'voice-gate': ('microphone', 'voice_gate'),
+    'mic-noise-suppression': ('microphone', 'noise_suppression'),
+}
+
+
 def _set_headset(device, setting: str, value: Optional[str]) -> None:
     if value is None:
         raise CliError('{0} needs a value; see openrazer-win headset --help'.format(setting))
@@ -1049,6 +1093,8 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
         if setting == 'sidetone':
             if value not in ('on', 'off'):
                 device.set_sidetone_level(int(value))
+                if device.capabilities['audio'].get('sidetone_readback') is False:
+                    return
                 value = 'on'
             device.set_sidetone(_on_off(value))
         elif setting == 'eq':
@@ -1058,6 +1104,33 @@ def _set_headset(device, setting: str, value: Optional[str]) -> None:
                 device.set_equalizer_bands([int(gain) for gain in value.split(',')])
             else:
                 device.set_equalizer_preset(value)
+        elif setting in ('output-eq', 'mic-eq'):
+            direction = 'playback' if setting == 'output-eq' else 'microphone'
+            config = device.capabilities['audio'].get('host_equalizer')
+            current = device.audio.get('host_equalizer', {}).get(direction)
+            if not config or not current:
+                raise CliError('This headset does not expose a Windows equalizer')
+            if value in ('on', 'off'):
+                device.set_host_equalizer(direction, value == 'on', current['preset'], current['bands'])
+            elif ',' in value:
+                device.set_host_equalizer(direction, True, 'custom', [int(gain) for gain in value.split(',')])
+            elif value in config['presets'][direction]:
+                device.set_host_equalizer(direction, True, value, config['presets'][direction][value])
+            else:
+                raise CliError('Choose an equalizer preset, ten gains, on or off')
+        elif setting in HOST_EFFECT_SETTINGS:
+            direction, name = HOST_EFFECT_SETTINGS[setting]
+            state = device.audio.get('host_equalizer', {}).get(direction, {}).get('enhancements', {}).get(name)
+            if state is None:
+                raise CliError('This headset does not expose that Windows audio enhancement')
+            if value in ('on', 'off'):
+                device.set_host_enhancement(direction, name, value == 'on', state['strength'])
+            else:
+                device.set_host_enhancement(direction, name, True, int(value))
+        elif setting == 'mic-volume':
+            device.set_microphone_volume(int(value))
+        elif setting == 'output-volume':
+            device.set_playback_volume(int(value))
         elif setting == 'dnd':
             device.set_do_not_disturb(_on_off(value))
         elif setting == 'led':
@@ -1496,6 +1569,10 @@ def cmd_doctor(args) -> int:
         print('  none -- is the device plugged in?')
 
     def reachable(info) -> bool:
+        if info.product_id == blackshark_2020.PID_WIRELESS:
+            return is_blackshark_2020_interface(info)
+        if info.product_id == blackshark_2020.PID_CHARGING_CABLE:
+            return False
         if info.product_id in blackshark_v3x.PRODUCT_IDS:
             # Two of its collections take 64-byte reports; one has the feature report.
             return is_blackshark_v3x_interface(info)
@@ -1509,7 +1586,10 @@ def cmd_doctor(args) -> int:
         control = ' <- control interface' if reachable(info) else ''
         known = database.get(info.vendor_id, info.product_id)
         print('  {0}{1}'.format(info.describe(), control))
-        print('      {0}'.format(known.name if known else 'NOT IN DATABASE'))
+        if info.product_id == blackshark_2020.PID_CHARGING_CABLE:
+            print('      BlackShark V2 Pro (2020) charging interface; use the 2.4 GHz receiver for settings.')
+        else:
+            print('      {0}'.format(known.name if known else 'NOT IN DATABASE'))
     for pid in sorted({info.product_id for info in collections} & set(WINDOWS_UNREACHABLE)):
         known = database.get(VENDOR_ID, pid)
         print('\n{0} {1}, so Windows\' own driver cannot set it up. '
@@ -1517,7 +1597,8 @@ def cmd_doctor(args) -> int:
               'driver, which can; `openrazer-win driver` shows whether it is on.'.format(
                   known.name if known else '1532:{0:04x}'.format(pid), WINDOWS_UNREACHABLE[pid]))
 
-    others = [info for info in collections if info.product_id not in WINDOWS_UNREACHABLE]
+    others = [info for info in collections if info.product_id not in WINDOWS_UNREACHABLE
+              and info.product_id != blackshark_2020.PID_CHARGING_CABLE]
     if others and not any(reachable(info) for info in others):
         print('\nNo collection exposes the 90-byte feature report.')
         print('Razer Synapse may be holding the device -- close it and retry.')
@@ -1616,6 +1697,8 @@ def _report_devices_beyond_hid(collections, database) -> None:
             entry['name']))
         if entry['transport'].startswith('Bluetooth'):
             _report_bluetooth_device(known)
+        elif product_id == blackshark_2020.PID_CHARGING_CABLE:
+            print('      BlackShark V2 Pro (2020) charging interface; use the 2.4 GHz receiver for settings.')
         elif known is not None:
             print('      Attached, but exposing no lighting control interface.')
         elif NON_LIGHTING_CLASSES.intersection(entry['classes']):
@@ -1740,8 +1823,8 @@ def build_parser() -> argparse.ArgumentParser:
                   formatter_class=argparse.RawDescriptionHelpFormatter,
                   epilog=HEADSET_HELP)
     headset.add_argument('setting', nargs='?',
-                         choices=('sidetone', 'eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
-                                  'trace'))
+                         choices=('sidetone', 'mic-volume', 'output-volume', 'eq', 'output-eq', 'mic-eq', 'dnd', 'led', 'nc', 'saving', 'sleep',
+                                  'trace', *HOST_EFFECT_SETTINGS))
     headset.add_argument('value', nargs='?')
     headset.add_argument('--device', '-d')
 

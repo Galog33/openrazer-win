@@ -259,6 +259,25 @@ LOCAL_DEVICES = [
         'transport': 'hid',
     },
     {
+        # The original receiver uses its own 64-byte power feature reports.
+        'class_name': 'RazerBlackSharkV2Pro2020Wireless',
+        'name': 'Razer BlackShark V2 Pro (2020, Wireless)',
+        'vid': 0x1532,
+        'pid': 0x0528,
+        'type': 'headset',
+        'has_matrix': False,
+        'matrix_dims': None,
+        'dedicated_macro_keys': False,
+        'driver_mode': False,
+        'wave_dirs': [1, 2],
+        'poll_rates': None,
+        'dpi_max': None,
+        # Razer support answer 3811 is specifically the RZ04-03220 (2020).
+        'image': 'https://dl.razerzone.com/src/3811-1-en-v1.png',
+        'methods': ['get_device_type_headset', 'get_battery', 'is_charging', 'get_idle_time', 'set_idle_time'],
+        'transport': 'hid',
+    },
+    {
         # The 2023 BlackShark V2 Pro's 2.4 GHz receiver, "Razer BlackShark V2
         # Pro 2.4": the V2 HyperSpeed's registers in the Barracuda X's "PA"
         # frames, after openrazer/openrazer#2862 (not merged).  It is in
