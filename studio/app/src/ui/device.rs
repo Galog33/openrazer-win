@@ -84,6 +84,8 @@ pub struct DeviceUi {
     pub eq_game: Option<GameTarget>,
     pub library: super::game_library::Library,
     pub eq_library_open: bool,
+    /// Receiver whose playback and microphone EQs are open over Home.
+    pub quick_eq: Option<String>,
     profile_library_open: bool,
     apps: Vec<String>,
     /// When the sound page last asked the headset how it stands.

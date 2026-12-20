@@ -11503,7 +11503,7 @@
    ],
    "poll_rates": null,
    "dpi_max": null,
-   "image": null,
+   "image": "https://dl.razerzone.com/src/3811-1-en-v1.png",
    "methods": [
     "get_device_type_headset",
     "get_battery",

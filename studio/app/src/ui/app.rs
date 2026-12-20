@@ -623,6 +623,11 @@ impl App {
                 _ => Page::Home,
             };
             self.page = page;
+            if page == Page::Home && parts.get(1) == Some(&"quick-eq") {
+                self.device_ui.quick_eq = snap.devices.iter().find(|device| {
+                    snap.details.get(&device.serial).and_then(|detail| detail.caps.as_ref()).is_some_and(super::audio::has_quick_eq)
+                }).map(|device| device.serial.clone());
+            }
             if let (Page::Updates, Some(state)) = (page, parts.get(1)) {
                 self.updates.pretend(state);
             }

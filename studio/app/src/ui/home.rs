@@ -79,6 +79,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             });
         }
     });
+    super::audio::quick_eq_dialog(app, ui, snap);
 }
 
 /// The daemon is up but has not finished its first look for devices: its
@@ -224,10 +225,17 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
             ui.spacing_mut().item_spacing.y = 0.0;
             // -- the device itself, in its own light: click to open it -------------------
             let mut open = false;
+            // An unlit headset has no lighting preview to draw. Its actual
+            // product photo remains recognizable on the lighter stage.
+            let headset_photo = app.picture(device).is_some() && caps.as_ref().is_some_and(|caps| {
+                caps["audio"].is_object() && caps["zones"].as_object().is_none_or(|zones| zones.is_empty())
+            });
             Frame::new().inner_margin(Margin { left: 8, right: 8, top: 8, bottom: 0 }).show(ui, |ui| {
-                super::app::stage_frame().show(ui, |ui| {
+                let frame = super::app::stage_frame();
+                let frame = if headset_photo { frame.fill(theme::SURFACE_HI) } else { frame };
+                frame.show(ui, |ui| {
                     let stage = vec2(ui.available_width(), STAGE_HEIGHT);
-                    let art = caps.as_ref().and_then(|caps| super::canvas::art_for(app, ui.ctx(), device, caps));
+                    let art = caps.as_ref().filter(|_| !headset_photo).and_then(|caps| super::canvas::art_for(app, ui.ctx(), device, caps));
                     open = match (art, caps.as_ref()) {
                         (Some(art), Some(caps)) => {
                             let time = app.time();
@@ -241,7 +249,7 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                         }
                         _ => {
                             let (rect, response) = ui.allocate_exact_size(stage, Sense::click());
-                            draw_picture(app, ui, device, rect.shrink(24.0));
+                            draw_picture(app, ui, device, rect.shrink(if headset_photo { 8.0 } else { 24.0 }));
                             response.clicked()
                         }
                     };
@@ -300,14 +308,20 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let half = ((ui.available_width() - 8.0) / 2.0).floor();
                     let has_lights = caps.as_ref().and_then(|c| c["zones"].as_object()).is_some_and(|z| !z.is_empty());
-                    if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
+                    let quick_eq = caps.as_ref().is_some_and(super::audio::has_quick_eq);
+                    if quick_eq {
+                        if ui.add(Button::secondary(t("Quick-EQ"))).clicked() {
+                            app.device_ui.quick_eq = Some(serial.clone());
+                        }
+                    } else if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
                         if ui.add(Button::secondary(t("Sound")).icon(icon::MUSIC).width(half)).clicked() {
                             app.open_device(&serial, Some(Tab::Sound));
                         }
                     } else if ui.add(Button::secondary(t("Lighting")).icon(icon::LIGHTING).width(half).enabled(has_lights)).clicked() {
                         app.open_device(&serial, Some(Tab::Lighting));
                     }
-                    if ui.add(Button::secondary(t("All settings")).icon(icon::SETTINGS).width(half)).clicked() {
+                    let settings_width = if quick_eq { ui.available_width() } else { half };
+                    if ui.add(Button::secondary(t("All settings")).icon(icon::SETTINGS).width(settings_width)).clicked() {
                         app.open_device(&serial, None);
                     }
                 });

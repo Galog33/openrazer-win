@@ -34,6 +34,8 @@ uses [semantic versioning](https://semver.org/).
 
 - Expand the output and microphone equalizer controls when their respective switches are enabled, and collapse them when disabled. Apply remains available for an unapplied off setting.
 
+- Add the manufacturer's product picture for the BlackShark V2 Pro (2020) and a compact Quick-EQ button on Home that opens its playback and microphone equalizers together.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

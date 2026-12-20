@@ -2,6 +2,7 @@
 //! code, and its translation.  `{}` marks where a value goes, in the same order.
 
 pub const ZH: &[(&str, &str)] = &[
+    ("Quick-EQ", "快捷 EQ"),
     ("Game library", "游戏库"),
     ("Search games", "搜索游戏"),
     ("Refresh", "刷新"),

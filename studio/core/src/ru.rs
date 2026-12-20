@@ -2,6 +2,7 @@
 //! its translation.  `{}` marks where a value goes, in the same order.
 
 pub const RU: &[(&str, &str)] = &[
+    ("Quick-EQ", "Быстрый EQ"),
     ("Game library", "Библиотека игр"),
     ("Search games", "Поиск игр"),
     ("Refresh", "Обновить"),

@@ -180,14 +180,14 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
         super::device::tab_columns(ui, true, 0.5, |ui, column| {
             if column == 0 {
                 playback(app, ui, device, &audio);
-                host_equalizer(app, ui, device, &caps, &audio, "playback");
+                host_equalizer(app, ui, device, &caps, &audio, "playback", true);
                 if caps["audio"]["playback_eq_by_app"] == true {
                     game_equalizer(app, ui, device, &caps, &audio);
                 }
             } else {
                 microphone(app, ui, device, &audio, &caps);
                 microphone_test(app, ui, device, &audio, &caps);
-                host_equalizer(app, ui, device, &caps, &audio, "microphone");
+                host_equalizer(app, ui, device, &caps, &audio, "microphone", true);
             }
         });
         receiver(app, ui, device, &audio, &leds);
@@ -421,7 +421,67 @@ fn microphone_test(app: &mut App, ui: &mut egui::Ui, device: &Device, audio: &Va
     }
 }
 
-fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str) {
+/// Quick-EQ is available when the headset reports both host EQ directions.
+pub fn has_quick_eq(caps: &Value) -> bool {
+    let presets = &caps["audio"]["host_equalizer"]["presets"];
+    presets["playback"].is_object() && presets["microphone"].is_object()
+}
+
+/// Reuse the two Sound panels and their shared audio drafts from Home.
+pub fn quick_eq_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    let Some(serial) = app.device_ui.quick_eq.clone() else { return };
+    let Some(device) = snap.devices.iter().find(|d| d.serial == serial) else {
+        app.device_ui.quick_eq = None;
+        return;
+    };
+    let detail = snap.details.get(&serial);
+    let caps = detail.and_then(|detail| detail.caps.as_ref());
+    let audio = detail.and_then(|detail| detail.audio.as_ref());
+    if app.device_ui.audio_read.is_none_or(|at| at.elapsed() >= MIC_POLL) {
+        app.device_ui.audio_read = Some(Instant::now());
+        app.send(Command::ReadAudio(serial.clone()));
+    }
+    let screen = ui.ctx().screen_rect().size();
+    let mut close = false;
+    let frame = egui::Frame::new().fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER_HI))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS))
+        .shadow(theme::shadow()).inner_margin(20);
+    let modal = egui::Modal::new(egui::Id::new(("quick-eq", &serial))).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width((screen.x - 96.0).clamp(280.0, 1040.0));
+        ui.label(egui::RichText::new(t("Quick-EQ")).font(theme::bold(18.0)).color(theme::TEXT));
+        if let (Some(caps), Some(audio)) = (caps, audio) {
+            if audio["connected"] == true && has_quick_eq(caps) {
+                if ["playback", "microphone"].into_iter().any(|direction| audio["host_equalizer"][direction]["status"] == "ready") {
+                    ui.label(widgets::dim(t("Windows audio processing through Equalizer APO. Changes take effect after Apply.")));
+                }
+                egui::ScrollArea::vertical().id_salt(("quick-eq-scroll", &serial))
+                    .max_height((screen.y - 150.0).max(150.0)).show(ui, |ui| {
+                        super::device::tab_columns(ui, true, 0.5, |ui, column| {
+                            let direction = if column == 0 { "playback" } else { "microphone" };
+                            host_equalizer(app, ui, device, caps, audio, direction, false);
+                        });
+                    });
+            } else if audio["connected"] != true {
+                let (title, text) = unreachable(audio);
+                widgets::empty_state(ui, title, &text, |_| {});
+            } else {
+                ui.label(widgets::dim(t("Not reported yet.")));
+            }
+        } else {
+            ui.spinner();
+        }
+        widgets::divider(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = ui.add(Button::secondary(t("Close")).min_width(100.0)).clicked();
+        });
+    });
+    if close || modal.should_close() {
+        app.device_ui.quick_eq = None;
+    }
+}
+
+fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Value, audio: &Value, direction: &str, show_ready_intro: bool) {
     let serial = device.serial.clone();
     let config = &caps["audio"]["host_equalizer"];
     let state = &audio["host_equalizer"][direction];
@@ -438,9 +498,9 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
         ui.ctx(), egui::Id::new(("host-eq-panel", &serial, direction)), draft.enabled);
     let mut apply = false;
     widgets::group(ui, title, |g| {
-        if ready {
+        if ready && show_ready_intro {
             g.intro(t("Windows audio processing through Equalizer APO. Changes take effect after Apply."));
-        } else {
+        } else if !ready {
             g.intro(if state["status"] == "attach" {
                 t("Attach Equalizer APO to this headset endpoint in its Device Selector and enable Windows audio enhancements.")
             } else {
@@ -836,6 +896,13 @@ pub fn quick(app: &mut App, ui: &mut egui::Ui, device: &Device, detail: &Detail,
 #[cfg(test)]
 mod game_eq_tests {
     use super::*;
+
+    #[test]
+    fn quick_eq_requires_both_host_equalizers() {
+        assert!(has_quick_eq(&json!({"audio": {"host_equalizer": {"presets": {"playback": {}, "microphone": {}}}}})));
+        assert!(!has_quick_eq(&json!({"audio": {"host_equalizer": {"presets": {"playback": {}}}}})));
+        assert!(!has_quick_eq(&json!({"audio": {"equalizer_presets": ["game"]}})));
+    }
 
     #[test]
     fn custom_rule_copies_applied_base_bands_instead_of_effective_override() {

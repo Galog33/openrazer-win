@@ -272,7 +272,8 @@ LOCAL_DEVICES = [
         'wave_dirs': [1, 2],
         'poll_rates': None,
         'dpi_max': None,
-        'image': None,
+        # Razer support answer 3811 is specifically the RZ04-03220 (2020).
+        'image': 'https://dl.razerzone.com/src/3811-1-en-v1.png',
         'methods': ['get_device_type_headset', 'get_battery', 'is_charging', 'get_idle_time', 'set_idle_time'],
         'transport': 'hid',
     },
