@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Studio removes light background fringes from dark product photo edges and resizes transparent images with alpha-aware filtering, improving the BlackShark illustration on dark panels.
+
 - Add a tiny status lamp to the Home Quick-EQ button. It is green when either usable equalizer is applied, red when off, and neutral when status is unavailable.
 
 - Replace the modal Home Quick-EQ with an anchored, non-modal popup showing both compact ten-band equalizers, applied power states and I/O controls. Preset and band edits retain the shared Apply workflow.

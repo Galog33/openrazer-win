@@ -112,11 +112,64 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
 }
 
 fn decode(bytes: &[u8]) -> Option<(ColorImage, Arc<RgbaImage>)> {
-    let image = image::load_from_memory(bytes).ok()?.thumbnail(TRACE_SIZE, TRACE_SIZE).to_rgba8();
+    let image = alpha_thumbnail(&image::load_from_memory(bytes).ok()?.to_rgba8(), TRACE_SIZE);
     let photo = cut_out_backdrop(&image).unwrap_or(image);
-    let thumbnail = image::DynamicImage::ImageRgba8(photo.clone()).thumbnail(360, 360).to_rgba8();
+    let thumbnail = alpha_thumbnail(&photo, 360);
     let size = [thumbnail.width() as usize, thumbnail.height() as usize];
     Some((ColorImage::from_rgba_unmultiplied(size, thumbnail.as_raw()), Arc::new(photo)))
+}
+
+/// Resize the cut-out in premultiplied form so transparent matte pixels do
+/// not contribute white RGB to the smaller texture's visible edge.
+fn alpha_thumbnail(photo: &RgbaImage, size: u32) -> RgbaImage {
+    let mut weighted = photo.clone();
+    for pixel in weighted.pixels_mut() {
+        let alpha = pixel[3] as u16;
+        for channel in &mut pixel.0[..3] { *channel = ((*channel as u16 * alpha + 127) / 255) as u8; }
+    }
+    let mut thumbnail = image::DynamicImage::ImageRgba8(weighted).thumbnail(size, size).to_rgba8();
+    for pixel in thumbnail.pixels_mut() {
+        let alpha = pixel[3] as u16;
+        for channel in &mut pixel.0[..3] {
+            *channel = (*channel as u16 * 255 + alpha / 2).checked_div(alpha).unwrap_or(0).min(255) as u8;
+        }
+    }
+    thumbnail
+}
+
+/// Antialiased edges of a dark product photograph on white contain a
+/// mixture of product and backdrop colour. Estimate their coverage using
+/// a nearby dark interior pixel and remove the white matte from their RGB.
+/// Restrict this to the immediate edge of bright, flat backdrops so actual
+/// highlights and already transparent product photographs stay intact.
+fn remove_light_matte(out: &mut RgbaImage, backdrop: image::Rgba<u8>) {
+    if backdrop.0[..3].iter().any(|&channel| channel < 230) { return; }
+    let original = out.clone();
+    let (w, h) = original.dimensions();
+    let mask = &original;
+    let neighbors = |x: u32, y: u32, radius: u32| {
+        let y_range = y.saturating_sub(radius)..=y.saturating_add(radius).min(h - 1);
+        let x_range = x.saturating_sub(radius)..=x.saturating_add(radius).min(w - 1);
+        y_range.flat_map(move |ny| x_range.clone().map(move |nx| mask.get_pixel(nx, ny)))
+    };
+    let distance = |p: &image::Rgba<u8>| (0..3).map(|i| backdrop[i].abs_diff(p[i])).max().unwrap_or(0);
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        if pixel[3] == 0 || !neighbors(x, y, 2).any(|p| p[3] == 0) { continue; }
+        let Some(reference) = neighbors(x, y, 3).filter(|p| p[3] == 255).max_by_key(|p| distance(p)) else { continue };
+        if distance(reference) < 128 { continue; }
+        let direction: [f32; 3] = std::array::from_fn(|i| backdrop[i] as f32 - reference[i] as f32);
+        let delta: [f32; 3] = std::array::from_fn(|i| backdrop[i] as f32 - pixel[i] as f32);
+        let norm: f32 = direction.iter().map(|d| d * d).sum();
+        let alpha = (delta.iter().zip(direction).map(|(d, r)| d * r).sum::<f32>() / norm).clamp(0.0, 1.0);
+        // A genuine coloured detail may be brighter than the reference but
+        // does not lie on the white-to-product mixture line.
+        if alpha >= 0.96 || delta.iter().zip(direction).any(|(d, r)| (d - alpha * r).abs() > 18.0) { continue; }
+        if alpha < 0.01 { pixel[3] = 0; continue; }
+        for i in 0..3 {
+            pixel[i] = ((pixel[i] as f32 - (1.0 - alpha) * backdrop[i] as f32) / alpha).round().clamp(0.0, 255.0) as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
+    }
 }
 
 /// Take a photo off a flat backdrop, dark or light, and trim it to what is left.
@@ -171,6 +224,8 @@ pub fn cut_out_backdrop(image: &RgbaImage) -> Option<RgbaImage> {
         }
     }
 
+    remove_light_matte(&mut out, backdrop);
+
     let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
     for (x, y, pixel) in out.enumerate_pixels() {
         if pixel[3] > 0 {
@@ -215,5 +270,32 @@ mod tests {
             busy.put_pixel(x, 0, Rgba([200, 50, 50, 255]));
         }
         assert!(cut_out_backdrop(&busy).is_none());
+    }
+
+    #[test]
+    fn white_matte_edges_preserve_coverage_without_white_fringe() {
+        let mut source = RgbaImage::from_pixel(15, 15, Rgba([255, 255, 255, 255]));
+        for x in 3..12 {
+            for y in 3..12 {
+                let edge = x == 3 || y == 3 || x == 11 || y == 11;
+                source.put_pixel(x, y, Rgba(if edge { [160, 160, 160, 255] } else { [20, 20, 20, 255] }));
+            }
+        }
+        let cut = cut_out_backdrop(&source).unwrap();
+        assert_eq!(cut.dimensions(), (9, 9));
+        let edge = cut.get_pixel(4, 0);
+        assert!((edge[3] as i32 - 103).abs() <= 1);
+        assert!(edge.0[..3].iter().all(|&channel| channel <= 22));
+        assert_eq!(cut.get_pixel(4, 4), &Rgba([20, 20, 20, 255]));
+    }
+
+    #[test]
+    fn resizing_does_not_mix_transparent_white_into_the_product() {
+        let mut source = RgbaImage::from_pixel(2, 2, Rgba([255, 255, 255, 0]));
+        for y in 0..2 { source.put_pixel(0, y, Rgba([20, 20, 20, 255])); }
+        let resized = alpha_thumbnail(&source, 1);
+        let pixel = resized.get_pixel(0, 0);
+        assert!((pixel[3] as i32 - 128).abs() <= 1);
+        assert!(pixel.0[..3].iter().all(|&channel| (channel as i32 - 20).abs() <= 1));
     }
 }
