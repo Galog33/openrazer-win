@@ -28,6 +28,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- Add a tiny status lamp to the Home Quick-EQ button. It is green when either usable equalizer is applied, red when off, and neutral when status is unavailable.
+
 - Replace the modal Home Quick-EQ with an anchored, non-modal popup showing both compact ten-band equalizers, applied power states and I/O controls. Preset and band edits retain the shared Apply workflow.
 
 - Remove the redundant battery and sleep timer chips from About and hide the capability section when no other features are reported.

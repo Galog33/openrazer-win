@@ -88,7 +88,7 @@ pub struct DeviceUi {
     pub quick_eq: Option<String>,
     profile_library_open: bool,
     apps: Vec<String>,
-    /// When the sound page last asked the headset how it stands.
+    /// When a visible audio page or Home last requested audio status.
     pub audio_read: Option<std::time::Instant>,
     /// Dedicated foreground progress reads renew the short recording lease.
     pub microphone_test_read: Option<std::time::Instant>,

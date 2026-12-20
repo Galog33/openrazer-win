@@ -935,6 +935,7 @@ pub enum Kind {
 pub struct Button<'a> {
     text: &'a str,
     glyph: Option<&'a str>,
+    indicator: Option<Color32>,
     kind: Kind,
     height: f32,
     min_width: f32,
@@ -944,7 +945,7 @@ pub struct Button<'a> {
 
 impl<'a> Button<'a> {
     fn new(kind: Kind, text: &'a str) -> Self {
-        Button { text, glyph: None, kind, height: CONTROL_H, min_width: 0.0, width: None, enabled: true }
+        Button { text, glyph: None, indicator: None, kind, height: CONTROL_H, min_width: 0.0, width: None, enabled: true }
     }
     pub fn primary(text: &'a str) -> Self {
         Self::new(Kind::Primary, text)
@@ -960,6 +961,11 @@ impl<'a> Button<'a> {
     }
     pub fn icon(mut self, glyph: &'a str) -> Self {
         self.glyph = Some(glyph);
+        self
+    }
+    /// A compact status lamp after the label, independent of hover and focus.
+    pub fn indicator(mut self, colour: Color32) -> Self {
+        self.indicator = Some(colour);
         self
     }
     pub fn small(mut self) -> Self {
@@ -988,9 +994,10 @@ impl egui::Widget for Button<'_> {
         let pad = if self.height < CONTROL_H { 10.0 } else { 14.0 };
         let icon_galley = self.glyph.map(|g| galley(ui, g, theme::icon_font(13.0), TEXT, 0.0));
         let icon_width = icon_galley.as_ref().map_or(0.0, |g| g.size().x + if self.text.is_empty() { 0.0 } else { 8.0 });
+        let indicator_width = if self.indicator.is_some() { 16.0 } else { 0.0 };
         let natural = galley(ui, self.text, font.clone(), TEXT, 0.0);
-        let width = self.width.unwrap_or((natural.size().x + icon_width + pad * 2.0).max(self.min_width).max(self.height));
-        let text = galley_fit(ui, self.text, font, TEXT, width - pad * 2.0 - icon_width);
+        let width = self.width.unwrap_or((natural.size().x + icon_width + indicator_width + pad * 2.0).max(self.min_width).max(self.height));
+        let text = galley_fit(ui, self.text, font, TEXT, width - pad * 2.0 - icon_width - indicator_width);
         let (rect, response) = ui.allocate_exact_size(vec2(width, self.height), if enabled { Sense::click() } else { Sense::hover() });
         if ui.is_rect_visible(rect) {
             let hovered = enabled && response.hovered();
@@ -1010,13 +1017,19 @@ impl egui::Widget for Button<'_> {
             };
             let painter = ui.painter();
             painter.rect(rect, CornerRadius::same(RADIUS_SM), fill, stroke, StrokeKind::Inside);
-            let content = icon_width + text.size().x;
+            let content = icon_width + text.size().x + indicator_width;
             let mut x = rect.center().x - content / 2.0;
             if let Some(g) = icon_galley {
                 painter.galley_with_override_text_color(pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), fg);
                 x += icon_width;
             }
+            let text_width = text.size().x;
             painter.galley_with_override_text_color(pos2(x, rect.center().y - text.size().y / 2.0), text, fg);
+            if let Some(colour) = self.indicator {
+                let centre = pos2(x + text_width + 12.0, rect.center().y);
+                theme::glow(painter, centre, vec2(7.5, 7.5), colour.gamma_multiply(0.25));
+                painter.circle_filled(centre, 3.0, colour);
+            }
         }
         if enabled {
             response.on_hover_cursor(egui::CursorIcon::PointingHand)

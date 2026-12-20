@@ -17,6 +17,7 @@ const TILE_MIN: f32 = 320.0;
 const STAGE_HEIGHT: f32 = 172.0;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    super::audio::poll_home_quick_eq(app, ui, snap);
     let count = snap.devices.len();
     let subtitle = if count == 0 { String::new() } else { tf("{} device(s) connected", &[&count]) };
     widgets::page_header(ui, t("Home"), &subtitle, |ui| {
@@ -309,7 +310,13 @@ fn card(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot, row:
                     let has_lights = caps.as_ref().and_then(|c| c["zones"].as_object()).is_some_and(|z| !z.is_empty());
                     let quick_eq = caps.as_ref().is_some_and(super::audio::has_quick_eq);
                     if let Some(caps) = caps.as_ref().filter(|_| quick_eq) {
-                        let trigger = ui.add(Button::secondary(t("Quick-EQ")).icon(icon::CHEVRON_DOWN));
+                        let (lamp, status) = match super::audio::quick_eq_active(detail.audio.as_ref()) {
+                            Some(true) => (ACCENT, t("On")),
+                            Some(false) => (theme::DANGER, t("Off")),
+                            None => (TEXT_FAINT, t("Unavailable")),
+                        };
+                        let trigger = ui.add(Button::secondary(t("Quick-EQ")).icon(icon::CHEVRON_DOWN).indicator(lamp))
+                            .on_hover_text(status);
                         super::audio::quick_eq_popup(app, ui, device, caps, detail.audio.as_ref(), &trigger);
                     } else if caps.as_ref().is_some_and(|c| c["audio"].is_object()) {
                         if ui.add(Button::secondary(t("Sound")).icon(icon::MUSIC).width(half)).clicked() {

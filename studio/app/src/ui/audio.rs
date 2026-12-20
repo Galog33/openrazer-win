@@ -525,6 +525,34 @@ pub fn has_quick_eq(caps: &Value) -> bool {
     presets["playback"].is_object() && presets["microphone"].is_object()
 }
 
+/// Report whether any usable host equalizer is enabled, using applied state only.
+pub fn quick_eq_active(audio: Option<&Value>) -> Option<bool> {
+    let audio = audio.filter(|audio| audio["connected"] == true)?;
+    let mut states = ["playback", "microphone"].into_iter()
+        .map(|direction| &audio["host_equalizer"][direction])
+        .filter(|state| state["status"] == "ready")
+        .filter_map(|state| state["enabled"].as_bool());
+    let first = states.next()?;
+    Some(first || states.any(|enabled| enabled))
+}
+
+/// Keep the Home status lamps current even while their menus are closed.
+pub fn poll_home_quick_eq(app: &mut App, ui: &egui::Ui, snap: &Snapshot) {
+    let mut devices = snap.devices.iter().filter(|device| {
+        snap.details.get(&device.serial).and_then(|detail| detail.caps.as_ref()).is_some_and(has_quick_eq)
+    }).peekable();
+    if devices.peek().is_none() {
+        return;
+    }
+    if app.device_ui.audio_read.is_none_or(|at| at.elapsed() >= MIC_POLL) {
+        app.device_ui.audio_read = Some(Instant::now());
+        for device in devices {
+            app.send(Command::ReadAudio(device.serial.clone()));
+        }
+    }
+    ui.ctx().request_repaint_after(MIC_POLL);
+}
+
 pub fn quick_eq_popup_id(serial: &str) -> egui::Id {
     egui::Id::new(("quick-eq-popup", serial))
 }
@@ -543,10 +571,6 @@ pub fn quick_eq_popup(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &
         return;
     }
     app.device_ui.quick_eq = Some(serial.clone());
-    if app.device_ui.audio_read.is_none_or(|at| at.elapsed() >= MIC_POLL) {
-        app.device_ui.audio_read = Some(Instant::now());
-        app.send(Command::ReadAudio(serial.clone()));
-    }
     let screen = ui.ctx().screen_rect();
     let above = trigger.rect.top() - screen.top();
     let below = screen.bottom() - trigger.rect.bottom();
@@ -1168,6 +1192,26 @@ mod game_eq_tests {
         assert!(has_quick_eq(&json!({"audio": {"host_equalizer": {"presets": {"playback": {}, "microphone": {}}}}})));
         assert!(!has_quick_eq(&json!({"audio": {"host_equalizer": {"presets": {"playback": {}}}}})));
         assert!(!has_quick_eq(&json!({"audio": {"equalizer_presets": ["game"]}})));
+    }
+
+    #[test]
+    fn quick_eq_activity_uses_both_applied_ready_directions() {
+        let mut audio = json!({"connected": true, "host_equalizer": {
+            "playback": {"status": "ready", "enabled": false},
+            "microphone": {"status": "ready", "enabled": false}
+        }});
+        assert_eq!(quick_eq_active(Some(&audio)), Some(false));
+        audio["host_equalizer"]["microphone"]["enabled"] = json!(true);
+        assert_eq!(quick_eq_active(Some(&audio)), Some(true));
+        audio["host_equalizer"]["microphone"]["status"] = json!("attach");
+        assert_eq!(quick_eq_active(Some(&audio)), Some(false));
+        audio["host_equalizer"]["playback"]["enabled"] = json!(true);
+        assert_eq!(quick_eq_active(Some(&audio)), Some(true));
+        audio["host_equalizer"]["playback"]["status"] = json!("attach");
+        assert_eq!(quick_eq_active(Some(&audio)), None);
+        audio["connected"] = json!(false);
+        assert_eq!(quick_eq_active(Some(&audio)), None);
+        assert_eq!(quick_eq_active(None), None);
     }
 
     #[test]
