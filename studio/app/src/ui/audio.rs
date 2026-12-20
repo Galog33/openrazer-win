@@ -434,6 +434,8 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
     let title = if direction == "playback" { t("Output equalizer") } else { t("Microphone equalizer") };
     let low = config["range"][0].as_f64().unwrap_or(-12.0);
     let high = config["range"][1].as_f64().unwrap_or(12.0);
+    let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(), egui::Id::new(("host-eq-panel", &serial, direction)), draft.enabled);
     let mut apply = false;
     widgets::group(ui, title, |g| {
         if ready {
@@ -451,60 +453,66 @@ fn host_equalizer(app: &mut App, ui: &mut egui::Ui, device: &Device, caps: &Valu
             });
         }
         draft.dirty |= g.switch(t("Use the equalizer"), "", &mut draft.enabled);
-        let options: Vec<(String, String)> = ["default", "game", "movie", "music", "mic_boost", "broadcast", "conference", "custom"]
-            .into_iter().filter(|preset| presets.contains_key(*preset))
-            .map(|preset| (preset.to_string(), preset_label(preset).to_string())).collect();
-        g.custom(|ui| {
-            widgets::stacked(ui, t("Preset"), |ui| {
-                if widgets::segmented(ui, &options, &mut draft.preset) {
-                    if draft.preset != "custom" {
-                        if let Some(bands) = presets[&draft.preset].as_array() {
-                            draft.bands = bands.iter().filter_map(Value::as_f64).collect();
+        disclosure.set_open(draft.enabled);
+        g.collapsing_rows(&mut disclosure, |g| {
+            let options: Vec<(String, String)> = ["default", "game", "movie", "music", "mic_boost", "broadcast", "conference", "custom"]
+                .into_iter().filter(|preset| presets.contains_key(*preset))
+                .map(|preset| (preset.to_string(), preset_label(preset).to_string())).collect();
+            g.custom(|ui| {
+                widgets::stacked(ui, t("Preset"), |ui| {
+                    if widgets::segmented(ui, &options, &mut draft.preset) {
+                        if draft.preset != "custom" {
+                            if let Some(bands) = presets[&draft.preset].as_array() {
+                                draft.bands = bands.iter().filter_map(Value::as_f64).collect();
+                            }
                         }
-                    }
-                    draft.dirty = true;
-                }
-            });
-        });
-        g.custom(|ui| {
-            // Use the octave layout of a graphic EQ. On narrow windows split
-            // into two rows so the frequency and dB values remain readable.
-            let count = if ui.available_width() >= 470.0 { 10 } else { 5 };
-            let original_width = ui.spacing().slider_width;
-            ui.spacing_mut().slider_width = 100.0;
-            for start in (0..frequencies.len()).step_by(count) {
-                ui.columns(count, |columns| {
-                    for (offset, column) in columns.iter_mut().enumerate() {
-                        let index = start + offset;
-                        let Some(frequency) = frequencies.get(index).and_then(Value::as_i64) else { continue };
-                        let Some(gain) = draft.bands.get_mut(index) else { continue };
-                        column.push_id(("host-eq", &serial, direction, index), |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.label(egui::RichText::new(format!("{gain:+.0} {}", t("dB"))).size(12.0));
-                                if ui.add(egui::Slider::new(gain, low..=high).vertical().step_by(1.0).show_value(false)).changed() {
-                                    draft.preset = "custom".into();
-                                    draft.dirty = true;
-                                }
-                                ui.label(egui::RichText::new(band_label(frequency)).size(11.0));
-                            });
-                        });
+                        draft.dirty = true;
                     }
                 });
-            }
-            ui.spacing_mut().slider_width = original_width;
-        });
-        g.custom(|ui| {
-            ui.horizontal(|ui| {
-                if ui.add(Button::secondary(t("Reset bands")).small()).clicked() {
-                    draft.bands.fill(0.0);
-                    draft.preset = "default".into();
-                    draft.dirty = true;
+            });
+            g.custom(|ui| {
+                // Use the octave layout of a graphic EQ. On narrow windows split
+                // into two rows so the frequency and dB values remain readable.
+                let count = if ui.available_width() >= 470.0 { 10 } else { 5 };
+                let original_width = ui.spacing().slider_width;
+                ui.spacing_mut().slider_width = 100.0;
+                for start in (0..frequencies.len()).step_by(count) {
+                    ui.columns(count, |columns| {
+                        for (offset, column) in columns.iter_mut().enumerate() {
+                            let index = start + offset;
+                            let Some(frequency) = frequencies.get(index).and_then(Value::as_i64) else { continue };
+                            let Some(gain) = draft.bands.get_mut(index) else { continue };
+                            column.push_id(("host-eq", &serial, direction, index), |ui| {
+                                ui.vertical_centered(|ui| {
+                                    ui.label(egui::RichText::new(format!("{gain:+.0} {}", t("dB"))).size(12.0));
+                                    if ui.add(egui::Slider::new(gain, low..=high).vertical().step_by(1.0).show_value(false)).changed() {
+                                        draft.preset = "custom".into();
+                                        draft.dirty = true;
+                                    }
+                                    ui.label(egui::RichText::new(band_label(frequency)).size(11.0));
+                                });
+                            });
+                        }
+                    });
                 }
-                let can_apply = ready && draft.dirty;
-                let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
-                apply = ui.add(button.small().enabled(can_apply)).clicked();
+                ui.spacing_mut().slider_width = original_width;
             });
         });
+        // A disabled, dirty draft still needs Apply to send the off setting.
+        if draft.enabled || draft.dirty {
+            g.custom(|ui| {
+                ui.horizontal(|ui| {
+                    if draft.enabled && ui.add(Button::secondary(t("Reset bands")).small()).clicked() {
+                        draft.bands.fill(0.0);
+                        draft.preset = "default".into();
+                        draft.dirty = true;
+                    }
+                    let can_apply = ready && draft.dirty;
+                    let button = if can_apply { Button::primary(t("Apply")) } else { Button::secondary(t("Apply")) };
+                    apply = ui.add(button.small().enabled(can_apply)).clicked();
+                });
+            });
+        }
     });
     if apply {
         let gains: Vec<i64> = draft.bands.iter().map(|gain| gain.round() as i64).collect();

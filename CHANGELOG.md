@@ -32,6 +32,8 @@ uses [semantic versioning](https://semver.org/).
 
 - Move sidetone controls into an animated disclosure beside the Microphone heading. The tab retains its green status indicator, tinted background and glowing outline while sidetone is enabled, even when its controls are collapsed.
 
+- Expand the output and microphone equalizer controls when their respective switches are enabled, and collapse them when disabled. Apply remains available for an unapplied off setting.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added
