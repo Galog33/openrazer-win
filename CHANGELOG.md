@@ -8,6 +8,8 @@ uses [semantic versioning](https://semver.org/).
 
 ### Added
 
+- An offline x64 BlackShark installer build includes Studio, the standalone daemon/CLI, both Chroma stand-ins, verified Equalizer APO 1.4.2 and OpenRazer Dynamics v2. The wizard offers full audio installation and repair through an explicitly elevated audio step while retaining existing APO configurations.
+
 - Studio's searchable game library discovers installed games from Steam, Epic and available game installation records for GOG, Ubisoft, EA, Battle.net, Riot and Wargaming. Select detected executables when assigning profiles or an independent playback EQ. Local Steam artwork is displayed where cached. Full executable paths distinguish games with identical file names.
 
 - **BlackShark V2 Pro (2020)** on receiver `1532:0528`: The USB charging interface `1532:052e` is recognised and prompts for the wireless receiver when it is missing. Supported settings include battery level, charging status and sleep timer (Off, 15, 30, 45 or 60 minutes). Studio rereads the sleep timer after reconnection and disables the timer control while the headset is unreachable. The percentage is withheld during charging because the receiver can report an inflated reading. Studio displays the active charging state separately from the last reliable reading and records the charge even without a current percentage. The receiver firmware version is reported, and Windows hardware microphone gain is adjustable from 0 to 100. Studio and the CLI control the matching Windows output volume with live readback, and Studio opens the Windows volume mixer and sound settings. Sidetone can be switched on or off and adjusted from 0 to 100; Studio labels it as a last-requested setting because the receiver has no verified readback. Apply sits to the right of the level value and is enabled only while sidetone is on. The Synapse EQ is processed on the PC.
@@ -27,6 +29,10 @@ uses [semantic versioning](https://semver.org/).
 - **BlackShark V2 Pro (2020)**: Foreground-application playback EQ overrides independent of full audio profiles. The saved curve is restored on leaving the app, lease expiry, shutdown or receiver setup; custom rules capture applied bands.
 
 ### Changed
+
+- Use the mixed-case BlackShark V2 Pro (2020) model name in Studio and show its Micro-USB charging port and USB-A 2.4 GHz receiver.
+
+- Clarify which BlackShark audio endpoints to select and when to restart Windows in the bundled installer.
 
 - Studio removes light background fringes from dark product photo edges and resizes transparent images with alpha-aware filtering, improving the BlackShark illustration on dark panels.
 

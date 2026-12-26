@@ -413,16 +413,18 @@ fn header(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
             ui.set_min_height(88.0);
             ui.spacing_mut().item_spacing = vec2(theme::SPACING, 4.0);
             ui.add_space(2.0);
-            let name = widgets::galley_fit(ui, &super::app::title(device, snap).to_uppercase(), theme::heavy(22.0), TEXT, text_width);
+            let title = super::app::title(device, snap);
+            let title = if super::app::blackshark_2020(caps) { title } else { title.to_uppercase() };
+            let name = widgets::galley_fit(ui, &title, theme::heavy(22.0), TEXT, text_width);
             let (rect, response) = ui.allocate_exact_size(vec2(text_width, 30.0), Sense::hover());
             ui.painter().galley(egui::pos2(rect.left(), rect.center().y - name.size().y / 2.0), name, TEXT);
-            response.on_hover_text(&device.name);
-            let bluetooth = caps.is_some_and(|c| c["protocol"] == "razer-ble");
-            let mut facts = vec![kind_label(&device.kind).to_string(), if bluetooth { "Bluetooth".into() } else { "USB".into() }, format!("1532:{:04X}", device.pid)];
+            response.on_hover_text(super::app::product_name(device, caps));
+            let mut facts = vec![kind_label(&device.kind).to_string(), super::app::connection_summary(caps), format!("1532:{:04X}", device.pid)];
             if let Some(firmware) = &device.firmware {
                 facts.push(tf("Firmware {}", &[firmware]));
             }
-            ui.add(egui::Label::new(RichText::new(facts.join("  ·  ")).size(13.0).color(TEXT_DIM)).truncate());
+            let facts = facts.join("  ·  ");
+            ui.add(egui::Label::new(RichText::new(&facts).size(13.0).color(TEXT_DIM)).truncate()).on_hover_text(&facts);
             ui.allocate_ui_with_layout(vec2(text_width, 22.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_height(22.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -1217,7 +1219,7 @@ fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                     }
                 }
                 // The name in full on a line of its own; the short facts together.
-                g.value(t("Name"), &device.name);
+                g.value(t("Name"), super::app::product_name(device, Some(&caps)));
                 let mut facts: Vec<(&str, String)> = vec![
                     (t("Type"), kind_label(&device.kind).to_string()),
                     (t("USB id"), format!("1532:{:04X}", device.pid)),
@@ -1227,8 +1229,12 @@ fn about(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) {
                 if let Some(dims) = caps["matrix_dimensions"].as_array().filter(|d| d.len() == 2) {
                     facts.push((t("LED matrix"), format!("{} × {}", dims[0], dims[1])));
                 }
-                if caps["transport"]["path"].as_str().is_some() {
-                    facts.push((t("Connected through"), if caps["protocol"] == "razer-ble" { "Bluetooth LE" } else { "USB" }.to_string()));
+                let (transport, charging_port) = super::app::connection_info(Some(&caps));
+                if caps["transport"]["path"].as_str().is_some() || charging_port.is_some() {
+                    facts.push((t("Connected through"), transport.to_string()));
+                }
+                if let Some(port) = charging_port {
+                    facts.push((t("Charging port"), port.to_string()));
                 }
                 if caps["transport"]["path"] == "libusb-win32" {
                     facts.push((t("Driver"), t("libusb-win32 filter").to_string()));

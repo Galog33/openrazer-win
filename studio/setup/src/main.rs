@@ -19,6 +19,7 @@
 #![windows_subsystem = "windows"]
 
 mod ops;
+mod audio;
 mod ui;
 
 use openrazer_studio_core::install::{self, Options};
@@ -40,6 +41,9 @@ pub struct Args {
     pub options: Options,
     pub options_given: bool,
     pub launch: bool,
+    /// Full audio installation is selected by default in the bundled wizard.
+    /// A command-line run must explicitly request the interactive UAC step.
+    pub audio: Option<bool>,
     pub removal: ops::Removal,
     /// This is the temporary copy that removes the installed one.
     pub from_temp: bool,
@@ -53,6 +57,7 @@ fn parse(args: &[String]) -> Args {
         options: Options::default(),
         options_given: false,
         launch: false,
+        audio: None,
         removal: ops::Removal::default(),
         from_temp: false,
     };
@@ -83,6 +88,8 @@ fn parse(args: &[String]) -> Args {
                 parsed.options_given = true;
             }
             "--launch" => parsed.launch = true,
+            "--with-audio" => parsed.audio = Some(true),
+            "--no-audio" => parsed.audio = Some(false),
             "--remove-settings" => parsed.removal.settings = true,
             "--remove-all-data" => parsed.removal.all_data = true,
             "--from-temp" => parsed.from_temp = true,
@@ -158,7 +165,13 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if raw.iter().any(|a| a == "--self-test") {
-        std::process::exit(if ops::has_payload() { 0 } else { 3 });
+        std::process::exit(if ops::self_test() { 0 } else { 3 });
+    }
+    if raw.iter().any(|a| a == "--audio-component") {
+        match audio::elevated() {
+            Ok(()) => std::process::exit(0),
+            Err(error) => { audio::report_error(&error); std::process::exit(1); }
+        }
     }
     if args.action == Some(Action::Uninstall) && !args.from_temp && hand_over_to_temp(&raw) {
         return Ok(());
@@ -178,7 +191,7 @@ fn silent(args: &Args) -> i32 {
         Action::Install => {
             let dir = args.dir.clone().unwrap_or_else(openrazer_studio_core::paths::default_install_dir);
             let options = if args.options_given { args.options.clone() } else { install::Manifest::read(&dir).map(|m| m.options).unwrap_or_default() };
-            let result = ops::install(&dir, &options, false, &log);
+            let result = ops::install_with_audio(&dir, &options, false, args.audio == Some(true), &log);
             if result.is_ok() && args.launch {
                 let _ = std::process::Command::new(dir.join(install::APP_EXE)).spawn();
             }
@@ -186,7 +199,7 @@ fn silent(args: &Args) -> i32 {
         }
         Action::Update => match ops::target_dir(args.dir.clone()) {
             Some(dir) => {
-                let result = ops::install(&dir, &ops::options_in_place(&dir), false, &log);
+                let result = ops::install_with_audio(&dir, &ops::options_in_place(&dir), false, args.audio == Some(true), &log);
                 if result.is_ok() && args.launch {
                     let _ = std::process::Command::new(dir.join(install::APP_EXE)).spawn();
                 }
@@ -200,7 +213,7 @@ fn silent(args: &Args) -> i32 {
         Action::Repair | Action::Maintenance => match ops::target_dir(args.dir.clone()) {
             Some(dir) => {
                 let options = install::Manifest::read(&dir).map(|m| m.options).unwrap_or_default();
-                ops::install(&dir, &options, true, &log)
+                ops::install_with_audio(&dir, &options, true, args.audio == Some(true), &log)
             }
             None => {
                 log.line("OpenRazer Studio is not installed");

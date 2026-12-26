@@ -576,6 +576,8 @@ Studio 的配置文件选项卡支持保存和切换接收器的本地音频配�
 
 在声音选项卡中，可以将独立的输出均衡器关联到游戏或应用。匹配的程序位于前台时 Studio 会应用该曲线，离开后恢复已保存的输出均衡器。普通音频配置文件、麦克风、音量、侧音及音效保留各自的设置。自定义选项会捕获当前已应用的基础均衡器频段。
 
+在 Windows x64 上从此源代码运行 `tools/build-blackshark-installer.ps1` 可构建完整的本地 BlackShark 安装程序。它包含 Studio、后台服务与命令行、两种 Chroma 兼容库、Equalizer APO 和 OpenRazer Dynamics v2。音频组件安装需要管理员批准，并使用 APO 官方设备选择器。参见[完整安装指南](docs/blackshark-2020-audio.md#full-windows-x64-installer)。
+
 在声音选项卡或关联配置文件时打开 **游戏库**。Studio 从 Steam 库（包括其他磁盘）、Epic 本地清单以及可用的 Windows 游戏安装记录中查找 GOG、Ubisoft、EA、Battle.net、Riot 和 Wargaming 的已安装游戏。可按游戏名称、平台或可执行文件搜索，并选择游戏本体的程序。若 Steam 本地已有封面缓存，则显示封面。游戏库关联使用完整的可执行文件路径，也支持旧的文件名关联和手动选择。在后台读取本地安装信息和游戏目录，无需启动游戏或下载封面。
 
 ### BlackShark V2 HyperSpeed
