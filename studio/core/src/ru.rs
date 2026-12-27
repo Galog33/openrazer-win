@@ -278,6 +278,7 @@ pub const RU: &[(&str, &str)] = &[
     ("Firmware", "Прошивка"),
     ("LED matrix", "Матрица светодиодов"),
     ("Connected through", "Подключение"),
+    ("Charging port", "Разъём зарядки"),
     ("Bluetooth address", "Адрес Bluetooth"),
     ("What it can do", "Что умеет"),
     ("DPI", "DPI"),
